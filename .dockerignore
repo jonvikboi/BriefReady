@@ -1,0 +1,7 @@
+**
+!apps/
+!apps/api/
+!apps/api/**
+**/__pycache__/
+**/*.db*
+**/.env*

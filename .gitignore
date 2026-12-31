@@ -1,0 +1,23 @@
+node_modules/
+.next/
+.env*
+!.env.example
+.deps/
+*.db*
+__pycache__/
+.pytest_cache/
+*.tsbuildinfo
+test-results/
+playwright-report/
+.venv/
+*.log
+.ruff_cache/
+evals/results*
+
+.test-next/
+.e2e-next/
+
+next-env.d.ts
+
+# Local handoff archives
+/BriefReady-*.zip

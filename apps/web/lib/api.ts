@@ -1,0 +1,160 @@
+import type { components } from "../../../packages/contracts/api";
+type S = components["schemas"];
+export type Card = Required<S["Card"]>;
+export type Item = Required<S["Item"]>;
+export type Draft = Omit<Required<S["Draft"]>, "cards" | "items"> & {
+  cards: Card[];
+  items: Item[];
+};
+export type State = {
+  active: string[];
+  pending: string[];
+  total: number | null;
+  unknown: string[];
+  over: number;
+  days: number;
+  conflicts: string[];
+  options: Record<string, string>;
+};
+type Version = {
+  title: string;
+  status: string;
+  number: number;
+  approvals: Record<string, string>;
+  date: string;
+  rows: Record<string, string>;
+  diff: Record<string, string[]>;
+};
+export type Project = {
+  id: string;
+  draft: Draft;
+  state: State;
+  rows: Record<string, string>;
+  rev: number;
+  updated: string;
+  archived: boolean;
+  status: string;
+  review?: {
+    submitted: boolean;
+    expires: number;
+    stale: string;
+    ids: string[];
+  };
+  token?: string;
+  session?: string;
+  submitted?: boolean;
+  stale?: string;
+  undo?: boolean;
+  versions: Version[];
+  threads: {
+    id: string;
+    anchor: string;
+    kind: string;
+    text: string;
+    actor: string;
+    date: string;
+    confirmed: string[];
+  }[];
+  changes: {
+    id: string;
+    text: string;
+    kind: string;
+    prior: string;
+    baseline: number;
+    merged: boolean;
+  }[];
+  history: {
+    actor: string;
+    action: string;
+    date: string;
+    value: string;
+    rev: number;
+    estimate: number | null;
+    currency: string;
+    version: number;
+    question: string;
+  }[];
+};
+export type Write = (
+  op: string,
+  data?: Partial<S["Action"]>,
+) => Promise<Project | undefined>;
+export type Props = { p: Project; write: Write; busy: boolean };
+export const uid = () => crypto.randomUUID();
+export async function api<T>(
+  path: string,
+  data?: object,
+  method = data ? "POST" : "GET",
+): Promise<T> {
+  const res = await fetch(
+    (process.env.NEXT_PUBLIC_API_BASE_URL || "/api/v1") + path,
+    {
+      method,
+      credentials: "include",
+      cache: "no-store",
+      headers: {
+        "Content-Type": "application/json",
+        ...(path.startsWith("/public/")
+          ? { Authorization: "Bearer " + (sessionStorage.review || "") }
+          : {}),
+      },
+      body: JSON.stringify(data),
+      signal: AbortSignal.timeout(35000),
+    },
+  );
+  const json = await res
+    .json()
+    .catch(() => ({ message: "Service unavailable. Try again." }));
+  if (!res.ok)
+    throw Object.assign(new Error(json.message), {
+      status: res.status,
+      current: json.current,
+    });
+  return json;
+}
+export const money = (d: Draft, n: number | null) =>
+  n == null
+    ? "Unpriced"
+    : new Intl.NumberFormat(d.currency === "INR" ? "en-IN" : "en-US", {
+        style: "currency",
+        currency: d.currency,
+        minimumFractionDigits: n % 100 ? 2 : 0,
+      }).format(n / 100);
+export const date = (v: string) => new Date(v).toLocaleString();
+export function checklist(d: Draft) {
+  return [
+    ...d.items
+      .filter(
+        (i) =>
+          i.classification === "Confirmed" &&
+          i.section === "Deliverables" &&
+          !d.cards.some(
+            (c) => c.item === i.id && d.answers[c.id] === "Exclude",
+          ) &&
+          !d.items.some(
+            (j) =>
+              j.classification === "Excluded" &&
+              j.title.toLowerCase() === i.title.toLowerCase(),
+          ),
+      )
+      .map(
+        (i) => "- [" + (i.done ? "x" : " ") + "] " + i.title + " " + i.detail,
+      ),
+    ...d.cards
+      .filter(
+        (c) =>
+          c.kind === "binary" &&
+          d.answers[c.id] === "Include" &&
+          !d.items.some(
+            (i) => i.id === c.item && i.classification === "Excluded",
+          ),
+      )
+      .map((c) => "- [ ] " + c.question + " (pending joint approval)"),
+  ].join("\n");
+}
+export const questions = (p: Project, limit = 5) =>
+  p.draft.cards
+    .filter((c) => p.state.pending.includes(c.id))
+    .slice(0, limit)
+    .map((c) => "• " + c.question)
+    .join("\n");

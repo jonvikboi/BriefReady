@@ -1,0 +1,362 @@
+.homeHead {
+  background: #fffcf5;
+  border-color: #19294020;
+}
+.homeHead .row {
+  min-height: 72px;
+}
+.homeHead .border {
+  color: white;
+  background: var(--ink);
+  padding-inline: 22px;
+}
+.homeHead .border:hover {
+  background: var(--hover);
+}
+.homeHead .inline {
+  gap: 18px;
+}
+.homeHead .tourLink svg {
+  width: 15px;
+}
+.vista {
+  --sky: #fff9ec;
+  background:
+    linear-gradient(100deg, #fffaf0eb 0%, #fffaf0aa 33%, transparent 72%)
+      top/100% 100% no-repeat,
+    url(/ridge.webp) 88% 60% / cover no-repeat var(--sky);
+  position: relative;
+  isolation: isolate;
+}
+.vista::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: url(/ridge.webp) 88% 60% / cover no-repeat;
+  mask-image: linear-gradient(transparent 64%, black 100%);
+  z-index: -1;
+}
+.vista .entry {
+  min-height: clamp(720px, 85svh, 935px);
+  grid-template-columns: 53% 42%;
+  gap: 5%;
+  padding-block: clamp(42px, 5vw, 86px) clamp(74px, 7vw, 120px);
+}
+.vista .entry h1 {
+  font-size: clamp(2.6rem, 4.6vw, 4.1rem);
+  font-weight: 520;
+}
+.vista em {
+  color: var(--hover);
+}
+.vista em:after {
+  background: #ffd067;
+}
+.vista .lead {
+  color: #36445a;
+  max-width: 495px;
+  font-size: 1.125rem;
+  margin: 12px 0 25px;
+}
+.vista form {
+  background: var(--paper);
+  border: 1px solid #19294026;
+  padding: 10px 22px 18px;
+  border-radius: 18px;
+  box-shadow:
+    0 16px 42px #132f631c,
+    0 3px 6px #1929400a;
+}
+.entry label[for="request"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+}
+.entry label[for="request"] svg {
+  color: var(--action);
+}
+.vista .composer {
+  background: #fafbfe;
+  border-color: #96a4b9;
+  border-radius: 10px;
+}
+.vista .composer textarea {
+  height: clamp(115px, 15vh, 176px);
+  background: none;
+  padding: 14px 16px;
+}
+.vista .composer .row {
+  padding: 0 7px 0 16px;
+}
+.vista .entry details {
+  margin: 1px 0 5px;
+}
+.vista .entry summary {
+  color: var(--ink);
+}
+.vista .primary {
+  justify-content: space-between;
+  padding-inline: 20px;
+  opacity: 1;
+}
+.vista .privacy {
+  margin-top: 12px;
+}
+.examples {
+  width: 100%;
+  max-width: 460px;
+  margin: 40px auto 0;
+  position: relative;
+  padding-inline: 5% 2%;
+}
+.examples .sheet {
+  margin: 0;
+  background: #fffefd;
+  width: 88%;
+  padding: 32px 26px 40px;
+  transform: rotate(-4deg);
+  border-radius: 9px;
+  box-shadow:
+    0 10px 40px #162b5330,
+    0 2px 5px #19294012;
+}
+.examples .tape {
+  background: #ffdb79d9;
+  height: 33px;
+  transform: rotate(8deg);
+}
+.examples .caption {
+  display: flex;
+  color: var(--ink);
+  font-weight: 650;
+  font-size: 0.9rem;
+}
+.examples .caption small {
+  margin-left: auto;
+  font-weight: 500;
+}
+.examples blockquote {
+  margin: 20px 0 10px;
+  font-size: clamp(1.54rem, 2.1vw, 2rem);
+}
+.examples .stroke {
+  background: none;
+  display: inline;
+  text-decoration: underline;
+  text-decoration-color: var(--action);
+  text-underline-offset: 5px;
+  text-decoration-thickness: 1.5px;
+}
+.examples .stroke[aria-pressed="true"] {
+  color: var(--ink);
+  background: var(--highlight);
+}
+.answerNote {
+  position: relative;
+  transform: rotate(3deg);
+  background: var(--paper);
+  width: 81%;
+  margin: -18px 0 0 auto;
+  border-radius: 12px;
+  padding: 22px 24px 12px;
+  box-shadow:
+    0 10px 36px #10295736,
+    0 2px 5px #19294012;
+}
+.answerNote h2 {
+  margin: 10px 0 4px;
+  line-height: 1.26;
+  font-size: 1.35rem;
+}
+.answerNote .link {
+  padding-left: 0;
+}
+.inkArrow {
+  position: absolute;
+  width: 23%;
+  height: auto;
+  left: -26%;
+  top: -8%;
+  color: var(--hover);
+  filter: drop-shadow(0 1px 1px white);
+}
+.guide {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 9%;
+  padding-block: 76px;
+  align-items: center;
+}
+.guide small {
+  color: var(--hover);
+  font-weight: 650;
+  letter-spacing: 0.025em;
+}
+.guide h2 {
+  font: 500 clamp(2rem, 3vw, 3rem)/1.08 var(--serif);
+  letter-spacing: -0.03em;
+  max-width: 410px;
+  margin: 10px 0 24px;
+}
+.guide > div button {
+  width: 100%;
+  justify-content: start;
+  gap: 16px;
+  text-align: left;
+  border-radius: 0;
+  border-block-end: 1px solid var(--rule);
+  padding: 16px 12px;
+  font-size: 1rem;
+}
+.guide button span {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.guide button svg {
+  margin-left: auto;
+}
+.guide article {
+  padding: clamp(20px, 3vw, 40px);
+  box-shadow: 0 8px 32px #15378509;
+}
+.guide article blockquote {
+  margin: 16px 0 24px;
+}
+.guide h3 {
+  font-size: 1.24rem;
+  margin: 12px 0;
+}
+.guide article div.inline {
+  color: var(--good);
+  font-weight: 650;
+}
+@media (max-width: 1100px) {
+  .examples {
+    padding-inline: 0 5%;
+  }
+  .examples .sheet {
+    width: 94%;
+    padding-inline: 20px;
+  }
+  .answerNote {
+    width: 84%;
+  }
+  .inkArrow {
+    width: 18%;
+    left: -20%;
+  }
+  .vista .entry {
+    gap: 4%;
+    grid-template-columns: 54% 42%;
+  }
+}
+@media (max-width: 900px) {
+  .vista {
+    background:
+      linear-gradient(
+        180deg,
+        #fffaf0c9,
+        var(--sky) 46%,
+        var(--sky) 57%,
+        transparent 68%
+      ),
+      url(/ridge.webp) 95% bottom/auto 52% no-repeat,
+      url(/ridge.webp) left top/auto 100% no-repeat var(--sky);
+  }
+  .vista:before {
+    display: none;
+  }
+  .vista .entry,
+  .guide {
+    grid-template-columns: 1fr;
+    gap: 36px;
+  }
+  .vista .entry h1 {
+    font-size: clamp(2.375rem, 7.8vw, 3.6rem);
+  }
+  .examples {
+    margin: 32px auto 0;
+    padding-right: 4%;
+  }
+  .examples .sheet {
+    width: 84%;
+  }
+  .answerNote {
+    width: 77%;
+  }
+  .guide {
+    max-width: 640px;
+    padding-block: 48px;
+  }
+  .homeHead .inline {
+    gap: 6px;
+  }
+  .homeHead .tourLink {
+    display: none;
+  }
+}
+@media (max-width: 580px) {
+  .homeHead .row {
+    min-height: 62px;
+  }
+  .homeHead .border {
+    padding: 6px 10px;
+  }
+  .vista .entry {
+    padding-block: 36px 70px;
+  }
+  .vista .lead {
+    font-size: 1rem;
+    margin-bottom: 18px;
+  }
+  .vista form {
+    padding: 6px 14px 14px;
+  }
+  .vista .privacy small {
+    font-size: 0.78rem;
+  }
+  .examples {
+    padding: 0 3%;
+  }
+  .examples .sheet {
+    width: 93%;
+    padding: 27px 16px 38px;
+  }
+  .answerNote {
+    width: 85%;
+    padding: 16px 16px 8px;
+  }
+  .answerNote h2 {
+    font-size: 1.15rem;
+  }
+  .inkArrow {
+    top: 16%;
+  }
+  .guide article blockquote {
+    font-size: 1.45rem;
+  }
+  .vista {
+    background-size:
+      100% 100%,
+      auto 43%,
+      auto 100%;
+  }
+}
+@media (max-width: 360px) {
+  .homeHead .inline {
+    gap: 0;
+  }
+  .homeHead .border {
+    padding-inline: 6px;
+  }
+  .homeHead .brand {
+    font-size: 0.92rem;
+  }
+  .vista .entry h1 {
+    font-size: 2.08rem;
+  }
+  .examples .sheet {
+    width: 97%;
+  }
+}
