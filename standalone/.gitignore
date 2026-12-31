@@ -1,0 +1,13 @@
+.env
+*.db*
+__pycache__/
+.pytest_cache/
+.venv/
+node_modules/
+.next/
+.ruff_cache/
+*.tsbuildinfo
+web/out/
+
+*.bundle
+web/*.png
