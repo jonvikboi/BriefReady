@@ -95,6 +95,23 @@
         }
       }
     },
+    "/api/v1/auth/guest": {
+      "post": {
+        "summary": "Guest Workspace",
+        "description": "Keep the existing workspace on retry, never replace a signed-in session.",
+        "operationId": "guest_workspace_api_v1_auth_guest_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/auth/{op}": {
       "post": {
         "summary": "Authenticate",

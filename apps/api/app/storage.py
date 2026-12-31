@@ -6,7 +6,8 @@ import re
 import secrets
 import sqlite3
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager, nullcontext
+from threading import Lock
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -55,20 +56,36 @@ def is_postgres():
     return bool(os.getenv("DATABASE_URL"))
 
 
+_pool_lock = Lock()
+_pool = None
+
+
+def _postgres_pool(url):
+    from psycopg_pool import ConnectionPool
+
+    global _pool
+    with _pool_lock:
+        if _pool is None or _pool.conninfo != url:
+            if _pool is not None:
+                _pool.close()
+            _pool = ConnectionPool(
+                url, min_size=0, max_size=5, max_idle=120, timeout=10,
+                kwargs={"connect_timeout": 8}, open=True,
+                check=ConnectionPool.check_connection,
+            )
+        return _pool
+
+
 @contextmanager
 def transaction():
     url = os.getenv("DATABASE_URL")
-    if url:
-        import psycopg
+    manager = (_postgres_pool(url).connection() if url else
+               closing(sqlite3.connect(os.getenv("DB_PATH", "briefready.db"), timeout=15)))
+    with manager as conn:
+        def sql(q, *args):
+            return conn.execute(q.replace("?", "%s") if url else q, args)
 
-        conn = psycopg.connect(url)
-    else:
-        conn = sqlite3.connect(os.getenv("DB_PATH", "briefready.db"), timeout=15)
-
-    def sql(q, *args):
-        return conn.execute(q.replace("?", "%s") if url else q, args)
-
-    try:
+        sql.pipeline = conn.pipeline if url else nullcontext
         if not url:
             sql("PRAGMA foreign_keys=ON")
             sql("PRAGMA busy_timeout=15000")
@@ -78,12 +95,8 @@ def transaction():
                     sql(stmt)
             _ensure_sqlite_columns(sql)
         yield sql
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        conn.close()
+        if not url:
+            conn.commit()
 
 
 def _ensure_sqlite_columns(sql):
@@ -548,6 +561,8 @@ def account(db, token: str, bearer: str = ""):
 
 def auth(db, op, a):
     email = a.email.strip().lower()
+    if email.endswith("@guest.invalid"):
+        deny("Guest access is tied to the original browser.", 403)
     if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email) or len(a.password) < 8:
         deny("Enter a valid email and at least eight password characters.", 422)
     code = ""
@@ -567,10 +582,27 @@ def auth(db, op, a):
         )
         r = httpx.post(base + endpoint, headers=headers, json=data, timeout=10.0)
         if not r.is_success:
+            try:
+                payload = r.json()
+            except ValueError:
+                payload = {}
+            code = payload.get("error_code") if isinstance(payload, dict) else None
+            if op == "register":
+                if r.status_code == 429 or code in ("over_email_send_rate_limit", "over_request_rate_limit"):
+                    deny("Too many attempts. Check your inbox and spam for an earlier confirmation email before trying again later.", 429)
+                if code == "weak_password":
+                    deny("Choose a stronger password with a mix of letters, numbers and symbols.", 422)
+                if code == "email_address_invalid":
+                    deny("Check the email address and try again.", 422)
+                if code in ("signup_disabled", "email_provider_disabled"):
+                    deny("Email signup is currently disabled. Contact the project administrator.", 403)
+                deny("Signup could not be completed. If you already registered, check your inbox and spam for a confirmation link, then sign in.", 403)
+            if op == "login" and code == "email_not_confirmed":
+                deny("Confirm your email before signing in. Check your inbox and spam for the confirmation link.", 401)
             deny("Check your details and email confirmation.", 401 if op == "login" else 403)
         payload = r.json()
         if not payload.get("access_token"):
-            deny("Confirm your email, then sign in.", 401)
+            deny("Check your inbox and spam for a confirmation link. Open it in another tab, then return here and sign in.", 401)
         if op == "reset":
             headers["Authorization"] = "Bearer " + payload["access_token"]
             if not httpx.put(
@@ -608,16 +640,21 @@ def auth(db, op, a):
             )
     if op == "reset":
         db("delete from sessions where email=?", email)
+    token = issue_session(db, email, 86400)
+    return token, dict(email=email, recovery=code)
+
+
+def issue_session(db, email, lifetime):
     token = secret()
     db("delete from sessions where expires<=?", int(time.time()))
     db(
         "insert into sessions(id,email,expires) values(?,?,?)",
         digest(token),
         email,
-        int(time.time()) + 86400,
+        int(time.time()) + lifetime,
     )
     ensure_profile(db, email)
-    return token, dict(email=email, recovery=code)
+    return token
 
 
 # ---------------------------------------------------------------------------
@@ -814,6 +851,17 @@ def sync_project_relations(db, p: dict):
         now_iso,
     )
 
+    # Queue independent reads before fetching so PostgreSQL can send them together.
+    existing_analysis_cursor = db(
+        "select count(*) from project_analyses where project_id=?", pid
+    )
+    existing_req_rows_cursor = db(
+        "select id, item_key from requirements where project_id=?", pid
+    )
+    existing_card_rows_cursor = db(
+        "select id, card_key from review_cards where project_id=?", pid
+    )
+
     # 2. Immutable source_messages (append-only; never overwrites raw_text)
     source_id_map: dict[str, str] = {}
     for idx, src in enumerate(draft.get("sources") or []):
@@ -846,9 +894,7 @@ def sync_project_relations(db, p: dict):
             source_id_map[skey] = sid
 
     # 3. Project analysis audit row (insert once when project is first saved or new analysis recorded)
-    existing_analysis = db(
-        "select count(*) from project_analyses where project_id=?", pid
-    ).fetchone()[0]
+    existing_analysis = existing_analysis_cursor.fetchone()[0]
     if existing_analysis == 0:
         first_src_id = (
             source_id_map.get(draft["sources"][0]["id"])
@@ -869,6 +915,8 @@ def sync_project_relations(db, p: dict):
         )
 
     # 4. Requirements & Evidence
+    existing_req_rows = existing_req_rows_cursor.fetchall()
+    req_by_key = {row[1]: row for row in existing_req_rows}
     req_id_map: dict[str, str] = {}
     current_item_keys = set()
     for pos, item in enumerate(draft.get("items") or []):
@@ -878,11 +926,7 @@ def sync_project_relations(db, p: dict):
         priority = int(rm.get("priority", 3))
         mandatory = bool(rm.get("mandatory", False))
         done = bool(item.get("done", False))
-        existing = db(
-            "select id from requirements where project_id=? and item_key=?",
-            pid,
-            ikey,
-        ).fetchone()
+        existing = req_by_key.get(ikey)
         if existing:
             rid = str(existing[0])
             db(
@@ -956,9 +1000,6 @@ def sync_project_relations(db, p: dict):
                 now_iso,
             )
     # Remove deleted requirement rows no longer in draft
-    existing_req_rows = db(
-        "select id, item_key from requirements where project_id=?", pid
-    ).fetchall()
     for erid, ekey in existing_req_rows:
         if ekey not in current_item_keys:
             db("delete from requirements where id=?", erid)
@@ -1025,6 +1066,8 @@ def sync_project_relations(db, p: dict):
         )
 
     # 6. Review cards, feature estimates & requirement dependencies
+    existing_card_rows = existing_card_rows_cursor.fetchall()
+    card_by_key = {row[1]: row for row in existing_card_rows}
     card_id_map: dict[str, str] = {}
     selected_ids = set((active_review or {}).get("ids") or [])
     current_card_keys = set()
@@ -1033,11 +1076,7 @@ def sync_project_relations(db, p: dict):
         ckey = card["id"]
         current_card_keys.add(ckey)
         is_sel = ckey in selected_ids
-        existing_c = db(
-            "select id from review_cards where project_id=? and card_key=?",
-            pid,
-            ckey,
-        ).fetchone()
+        existing_c = card_by_key.get(ckey)
         if existing_c:
             cid = str(existing_c[0])
             db(
@@ -1101,9 +1140,6 @@ def sync_project_relations(db, p: dict):
             now_iso,
         )
 
-    existing_card_rows = db(
-        "select id, card_key from review_cards where project_id=?", pid
-    ).fetchall()
     for ecid, eckey in existing_card_rows:
         if eckey not in current_card_keys:
             db("delete from review_cards where id=?", ecid)
@@ -1379,4 +1415,6 @@ def save(db, p):
             p["rev"],
             p["updated"],
         )
-    sync_project_relations(db, p)
+    # Batch independent writes between reads without changing commit boundaries.
+    with db.pipeline():
+        sync_project_relations(db, p)

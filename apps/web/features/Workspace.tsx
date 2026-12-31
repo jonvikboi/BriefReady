@@ -95,21 +95,23 @@ export default function Workspace() {
       }
       const u = await api<typeof user>("/me");
       if (cancelled) return;
+      const dashboard = [
+        "projects",
+        "reviews",
+        "discussions",
+        "settings",
+        "dashboard",
+      ].includes(path);
+      if (!u.email && dashboard && (!pid || pid === "new")) {
+        const session = await api<{ email: string }>("/auth/guest", {});
+        if (cancelled) return;
+        u.email = session.email;
+      }
       setUser(u);
       if (path === "projects" && pid && pid !== "new") {
         receive(await api<Project>("/projects/" + pid));
         go(part || "analysis");
-      } else if (
-        [
-          "projects",
-          "reviews",
-          "discussions",
-          "settings",
-          "dashboard",
-        ].includes(path) &&
-        !pid &&
-        u.email
-      )
+      } else if (dashboard && !pid && u.email)
         load(await api<Project[]>("/projects"));
       route(pid === "new" ? "new" : path || "home");
     }
@@ -209,9 +211,15 @@ export default function Workspace() {
     const body = { rev: p?.rev || 0, key: uid(), ...data };
     return run(async () => {
       let r: Project;
-      if (op === "save") {
+      if (op === "save" || op === "guestReview") {
+        if (!user.email) {
+          const session = await api<{ email: string }>("/auth/guest", {});
+          setUser({ ...user, email: session.email });
+        }
         r = await api<Project>("/projects", body);
-        router.push("/projects/" + r.id + "/" + tab);
+        const destination = op === "guestReview" ? "review" : tab;
+        go(destination);
+        router.push("/projects/" + r.id + "/" + destination);
       } else if (!client && !p?.id) {
         const draft = data.draft as Draft;
         draft.items = draft.items.map((i) => {
@@ -273,7 +281,7 @@ export default function Workspace() {
   );
   return (
     <>
-      {error && (
+      {error && (p || !["home", "new"].includes(page)) && (
         <div className="toast error" role="alert">
           <CloudOff /> {error}{" "}
           {canRetry && <button onClick={() => retry.current?.()}>Retry</button>}
@@ -345,16 +353,21 @@ export default function Workspace() {
                   </button>
                 ) : (
                   <button
-                    className="primary"
+                    className={user.email ? "primary" : "border"}
                     disabled={busy}
-                    onClick={() =>
-                      user.email
-                        ? write("save", { draft: p.draft })
-                        : sign(true)
-                    }
+                    onClick={() => write("save", { draft: p.draft })}
                   >
                     <Save />
-                    {user.email ? "Save project" : "Sign in to save or share"}
+                    Save project
+                  </button>
+                )}
+                {!id && !user.email && (
+                  <button
+                    className="primary"
+                    disabled={busy}
+                    onClick={() => write("guestReview", { draft: p.draft })}
+                  >
+                    Review as guest <ArrowRight />
                   </button>
                 )}
               </div>
@@ -393,6 +406,22 @@ export default function Workspace() {
             </div>
           </div>
           <main className="work" data-panel={activeTab}>
+            {(!user.email || user.email.endsWith("@guest.invalid")) && (
+              <small style={{ gridColumn: "1 / -1" }}>
+                {user.email
+                  ? "Guest workspace · Access lasts up to 7 days in this browser. Signing out clears your access."
+                  : "Save or review without an account. Guest access lasts 7 days in this browser. "}
+                {!user.email && (
+                  <button
+                    className="link"
+                    onClick={() => sign(true)}
+                    disabled={busy}
+                  >
+                    Sign in to use an existing account
+                  </button>
+                )}
+              </small>
+            )}
             {id && activeTab === "team" ? (
               <Team p={p} />
             ) : id && activeTab === "planner" ? (
@@ -417,6 +446,7 @@ export default function Workspace() {
             typeof window !== "undefined" && location.search.includes("example")
           }
           busy={busy}
+          error={error}
           start={(body) =>
             run(async () => {
               const draft = await api<Draft>("/analyze", body);

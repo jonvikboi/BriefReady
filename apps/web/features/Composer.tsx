@@ -21,11 +21,13 @@ export default function Composer({
   signed,
   start,
   busy,
+  error,
   example,
 }: {
   signed: boolean;
   start: (data: object) => void;
   busy: boolean;
+  error: string;
   example: boolean;
 }) {
   const [text, set] = useState(example ? sample : ""),
@@ -86,6 +88,11 @@ export default function Composer({
             <form
               onSubmit={(e) => {
                 e.preventDefault();
+                if (!text.trim()) {
+                  note("Enter a client request first.");
+                  ref.current?.focus();
+                  return;
+                }
                 const data = Object.fromEntries(new FormData(e.currentTarget));
                 start({
                   ...data,
@@ -125,7 +132,10 @@ export default function Composer({
                   required
                   maxLength={12000}
                   value={text}
-                  onChange={(e) => set(e.target.value)}
+                  onChange={(e) => {
+                    note("");
+                    set(e.target.value);
+                  }}
                   placeholder="Paste a message from WhatsApp, email, or a call transcript…"
                 />
                 <div className="row">
@@ -156,7 +166,7 @@ export default function Composer({
                   <input name="client" />
                 </label>
               </details>
-              <button disabled={busy || !text.trim()} className="primary wide">
+              <button disabled={busy} aria-busy={busy} className="primary wide">
                 {busy
                   ? "Preparing draft…"
                   : manual
@@ -164,6 +174,18 @@ export default function Composer({
                     : "Analyse request"}{" "}
                 <ArrowRight />
               </button>
+              {busy && (
+                <p role="status">
+                  {manual
+                    ? "Creating your draft…"
+                    : "Analysing your request and preparing the brief. This can take a few seconds."}
+                </p>
+              )}
+              {error && (
+                <p role="alert" style={{ color: "#a22727" }}>
+                  {error} Your text is still here. Try again or use manual mode.
+                </p>
+              )}
               <div className="privacy">
                 <LockKeyhole />
                 <small>
@@ -326,7 +348,7 @@ export default function Composer({
         </Link>
         <small className="inline">
           <ShieldCheck />
-          {signed ? "Signed in" : "No account needed to try"}
+          {signed ? "Signed in" : "Create a private review link without an account"}
         </small>
       </footer>
     </>
