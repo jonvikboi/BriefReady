@@ -2,9 +2,22 @@ import datetime
 import re
 import time
 
+from .budget import (
+    build_conflicts,
+    compute_budget_breakdown,
+    compute_timeline,
+)
 from .domain import calculate, lines, now, subject
-from .schemas import Draft, Evidence, Item, Source, uid
-from .storage import deny, digest, secret
+from .schemas import Card, Draft, Evidence, Item, Source, uid
+from .storage import deny, digest, record_client_decision, secret
+
+SCOPE_CLASSIFICATION_MAP = {
+    "Already included": "Already included",
+    "Previously excluded": "Previously excluded",
+    "New": "New requirement",
+    "Modified": "Modified requirement",
+    "Unclear": "Clarification required",
+}
 
 
 def new(d, owner):
@@ -22,6 +35,7 @@ def new(d, owner):
         changes=[],
         keys=[],
         archived=False,
+        meta=dict(requirements={}, estimates={}),
     )
 
 
@@ -48,7 +62,7 @@ def view(p, public=False):
             threads=[
                 {k: x for k, x in t.items() if k != "link"}
                 for t in p["threads"]
-                if t["link"] == r["link"]
+                if t["link"] == r["link"] and not t.get("internal_only", False)
             ],
             versions=[
                 {k: x for k, x in v.items() if k not in ("link", "sources")}
@@ -57,7 +71,11 @@ def view(p, public=False):
             ],
         )
     return {
-        **{k: v for k, v in p.items() if k not in ("keys", "owner", "review")},
+        **{
+            k: v
+            for k, v in p.items()
+            if k not in ("keys", "owner", "review", "meta")
+        },
         "state": calculate(d),
         "rows": lines(d),
         "status": status,
@@ -199,6 +217,284 @@ def respond(s, a):
     s.answers = {k: v for k, v in s.answers.items() if k in active}
 
 
+def _classify_scope_request(baseline: dict, text: str) -> tuple[str, str, str]:
+    """Compare a subsequent client request against a confirmed brief version baseline.
+
+    Returns (legacy_kind, canonical_classification, prior_reference).
+    """
+    stop_words = set(
+        "a an i would you need to please add the we want for make it can and include also with this that our my".split()
+    )
+    raw_lower = text.strip().lower()
+    terms = set(re.findall(r"\w+", subject(text))) - stop_words
+
+    # Collect baseline entries from rows (deliverables, exclusions, items)
+    rows = baseline.get("rows") or {}
+    candidates = []
+    for k, v in rows.items():
+        if len(k) not in (32, 36):
+            continue
+        row_subject = subject(v)
+        # Extract the text after '—' if present so section metadata tokens don't cause false matches
+        after_dash = row_subject.split("—", 1)[-1] if "—" in row_subject else row_subject
+        row_terms = set(re.findall(r"\w+", after_dash)) - stop_words
+        overlap = len(terms.intersection(row_terms))
+        if overlap:
+            candidates.append((overlap, k, v, row_terms))
+
+    best = max(candidates, key=lambda x: x[0], default=(0, "", "", set()))
+    score, k, prior, prior_terms = best
+    original = (baseline.get("sources") or {}).get(k)
+    prior_ref = (
+        original["quote"] if original and score else prior if score else ""
+    )
+
+    clarification_cue = bool(
+        not terms
+        or "?" in text
+        or re.search(
+            r"\b(clarify|unclear|not sure|confirm whether|could we maybe|depends|what about)\b",
+            raw_lower,
+        )
+    )
+    modify_cue = bool(
+        re.search(
+            r"\b(change|modify|update|upgrade|replace|instead of|expand|extend|switch)\b",
+            raw_lower,
+        )
+    )
+
+    if clarification_cue:
+        kind = "Unclear"
+    elif not score:
+        kind = "New"
+    elif "· Excluded" in prior:
+        kind = "Previously excluded"
+    elif modify_cue:
+        kind = "Modified"
+    elif terms.issubset(prior_terms):
+        kind = "Already included"
+    else:
+        kind = "Modified"
+
+    return kind, SCOPE_CLASSIFICATION_MAP[kind], prior_ref
+
+
+def build_version_snapshot(p: dict, d: Draft, state: dict, vs: list[dict], link_hash: str) -> dict:
+    """Create a complete immutable brief version snapshot preserving all scope & financial terms."""
+    rows = lines(d)
+    prior = next((v["rows"] for v in reversed(vs) if v["status"] == "Confirmed"), {})
+    diff = {k: [] for k in ("Added", "Removed", "Modified", "Unchanged")}
+    for k in dict.fromkeys([*rows, *prior]):
+        kind = (
+            "Added"
+            if k not in prior
+            else "Removed"
+            if k not in rows
+            else "Modified"
+            if rows[k] != prior[k]
+            else "Unchanged"
+        )
+        prefix = k + ": " if len(k) not in (32, 36) else ""
+        diff[kind].append(
+            prefix
+            + (
+                prior[k] + " → " + rows[k]
+                if kind == "Modified"
+                else rows.get(k, prior.get(k))
+            )
+        )
+    est_meta = (p.get("meta") or {}).get("estimates") or {}
+    return dict(
+        sources={i.id: i.evidence.model_dump() for i in d.items if i.evidence},
+        number=len(vs) + 1,
+        title=d.title,
+        date=now(),
+        status="Awaiting approvals",
+        approvals={},
+        rows=rows,
+        diff=diff,
+        link=link_hash,
+        requirements=[i.model_dump() for i in d.items],
+        deliverables=[
+            i.model_dump()
+            for i in d.items
+            if i.classification == "Confirmed" and i.section == "Deliverables"
+        ],
+        exclusions=[
+            i.model_dump() for i in d.items if i.classification == "Excluded"
+        ],
+        responsibilities=[
+            i.model_dump() for i in d.items if i.section == "Responsibilities"
+        ],
+        budget=compute_budget_breakdown(d, state, est_meta),
+        timeline=d.timeline or "To be confirmed",
+        effort_summary=compute_timeline(d, state, est_meta),
+        acceptance_criteria=d.acceptance or "To be confirmed",
+    )
+
+
+def create_review_session(
+    db, p: dict, d: Draft, card_ids: list[str], expires_seconds: int, is_delta: bool = False
+) -> str:
+    """Create a fresh cryptographically random hashed-token review session."""
+    r = p["review"]
+    if r:
+        db("delete from guests where link=?", r["link"])
+        db("delete from links where id=?", r["link"])
+        if not r["submitted"]:
+            for k in r["ids"]:
+                d.answers.pop(k, None)
+    invalidate(p)
+    snap = select(d.model_copy(deep=True), card_ids)
+    for k in card_ids:
+        d.answers.pop(k, None)
+    token = secret()
+    expires = int(time.time()) + expires_seconds
+    db("insert into links(id, project, expires) values(?,?,?)", digest(token), p["id"], expires)
+    p["review"] = dict(
+        link=digest(token),
+        ids=list(card_ids),
+        draft=snap.model_dump(),
+        stack=[],
+        submitted=False,
+        stale="",
+        expires=expires,
+        is_delta=is_delta,
+    )
+    p["draft"] = d.model_dump()
+    return token
+
+
+def create_delta_review_for_changes(
+    db,
+    p: dict,
+    change_ids: list[str],
+    days: int = 7,
+    prices_minor: dict[str, int] | None = None,
+    effort_days: dict[str, float] | None = None,
+) -> tuple[str, list[str]]:
+    """Create a focused review session containing ONLY changed scope decisions."""
+    prices_minor = prices_minor or {}
+    effort_days = effort_days or {}
+    d = Draft(**p["draft"])
+    card_ids: list[str] = []
+    for cid in change_ids:
+        ch = next((x for x in p["changes"] if x["id"] == cid), None)
+        if not ch:
+            deny(f"Scope change {cid} not found.", 404)
+        linked_card_id = ch.get("card_id")
+        existing_card = (
+            next((c for c in d.cards if c.id == linked_card_id), None)
+            if linked_card_id
+            else None
+        )
+        if existing_card:
+            if cid in prices_minor:
+                existing_card.price = prices_minor[cid]
+            if cid in effort_days:
+                existing_card.days = effort_days[cid]
+            card_ids.append(existing_card.id)
+        else:
+            classification = ch.get("classification") or SCOPE_CLASSIFICATION_MAP.get(
+                ch.get("kind", "Unclear"), "Clarification required"
+            )
+            card = Card(
+                question=f"Scope change ({classification}): {ch['text'][:500]}",
+                reason=(
+                    f"Compared against Version {ch['baseline']}. "
+                    + (f"Earlier term: {ch['prior']}" if ch.get("prior") else "New scope addition.")
+                ),
+                group="Scope change",
+                kind="binary",
+                price=prices_minor.get(cid),
+                days=float(effort_days.get(cid, 0)),
+            )
+            d.cards.append(card)
+            ch["card_id"] = card.id
+            card_ids.append(card.id)
+
+    token = create_review_session(db, p, d, card_ids, 86400 * days, is_delta=True)
+    return token, card_ids
+
+
+def export_brief(p: dict) -> dict:
+    """Export a clean copyable brief without requiring a client review link."""
+    d = Draft(**p["draft"])
+    state = calculate(d)
+    est_meta = (p.get("meta") or {}).get("estimates") or {}
+    budget = compute_budget_breakdown(d, state, est_meta)
+    timeline = compute_timeline(d, state, est_meta)
+    vs = p.get("versions") or []
+    latest_status = vs[-1]["status"] if vs else "Draft"
+    heading = (
+        f"Version {vs[-1]['number']} · {latest_status}"
+        if vs and vs[-1]["rows"] == lines(d) and vs[-1]["title"] == d.title
+        else f"Working draft · Revision {p['rev']}"
+    )
+
+    deliverables = [
+        i
+        for i in d.items
+        if i.classification == "Confirmed"
+        and i.section == "Deliverables"
+        and not any(c.item == i.id and d.answers.get(c.id) == "Exclude" for c in d.cards)
+        and not any(
+            j.classification == "Excluded" and subject(j.title) == subject(i.title)
+            for j in d.items
+        )
+    ]
+    exclusions = [i for i in d.items if i.classification == "Excluded"]
+    responsibilities = [i for i in d.items if i.section == "Responsibilities"]
+    open_questions = [
+        c.question for c in d.cards if c.id in state["pending"]
+    ]
+
+    checklist_lines = [
+        f"- [{'x' if i.done else ' '}] {i.title} {i.detail}".strip()
+        for i in deliverables
+    ]
+    for c in d.cards:
+        if (
+            c.id in state["active"]
+            and c.kind == "binary"
+            and d.answers.get(c.id) == "Include"
+            and not any(i.id == c.item and i.classification == "Excluded" for i in d.items)
+        ):
+            checklist_lines.append(f"- [ ] {c.question} (pending joint approval)")
+
+    md_parts = [
+        f"# {d.title}",
+        heading,
+        f"Client: {d.client or 'To be confirmed'}",
+        f"## Objective\n{d.overview or 'To be confirmed'}",
+        "## Deliverables Checklist\n" + ("\n".join(checklist_lines) or "No confirmed deliverables yet."),
+        "## Exclusions\n"
+        + ("\n".join(f"- {i.title}" for i in exclusions) or "None recorded."),
+        "## Responsibilities\n"
+        + ("\n".join(f"- {i.title}" for i in responsibilities) or "To be confirmed."),
+        f"## Timeline & Effort\nTarget timeline: {d.timeline or 'To be confirmed'}\nTotal effort: {timeline['total_person_days']:g} person-days (estimated elapsed: {timeline['estimated_elapsed_days']:g} days)",
+        f"## Acceptance Criteria\n{d.acceptance or 'To be confirmed'}",
+        "## Open Questions\n"
+        + ("\n".join(f"- {q}" for q in open_questions) or "None recorded."),
+    ]
+    return dict(
+        project_id=p["id"],
+        title=d.title,
+        status=heading,
+        shared_with_client=bool(p.get("review")),
+        checklist_text="\n".join(checklist_lines),
+        open_questions_text="\n".join(f"• {q}" for q in open_questions),
+        markdown="\n\n".join(md_parts),
+        deliverables=[i.model_dump() for i in deliverables],
+        exclusions=[i.model_dump() for i in exclusions],
+        responsibilities=[i.model_dump() for i in responsibilities],
+        budget=budget,
+        timeline=timeline,
+        conflicts=build_conflicts(d, state),
+    )
+
+
 def mutate(db, p, op, a, public=False):
     actor = "Client link" if public else "Developer"
     d = Draft(**p["draft"])
@@ -233,32 +529,19 @@ def mutate(db, p, op, a, public=False):
     elif op == "archive":
         p["archived"] = not p["archived"]
     elif op in ("reviews", "revoke"):
-        if r:
-            db("delete from guests where link=?", r["link"])
-            db("delete from links where id=?", r["link"])
-            if not r["submitted"]:
-                for k in r["ids"]:
-                    d.answers.pop(k, None)
-        invalidate(p)
-        p["review"] = None
-        if op == "reviews":
-            snap = select(d.model_copy(deep=True), a.ids)
-            for k in a.ids:
-                d.answers.pop(k, None)
-            token = secret()
-            expires = int(time.time()) + 86400 * a.days
-            db("insert into links values(?,?,?)", digest(token), p["id"], expires)
-            p["review"] = dict(
-                link=digest(token),
-                ids=a.ids,
-                draft=snap.model_dump(),
-                stack=[],
-                submitted=False,
-                stale="",
-                expires=expires,
-            )
+        if op == "revoke":
+            if r:
+                db("delete from guests where link=?", r["link"])
+                db("delete from links where id=?", r["link"])
+                if not r["submitted"]:
+                    for k in r["ids"]:
+                        d.answers.pop(k, None)
+            invalidate(p)
+            p["review"] = None
+            p["draft"] = d.model_dump()
+        else:
+            token = create_review_session(db, p, d, a.ids, 86400 * a.days)
             result["token"] = token
-        p["draft"] = d.model_dump()
     elif op in ("answer", "undo", "submit"):
         if not public or not r or r["submitted"] or r["stale"]:
             deny("This response set is closed.")
@@ -266,10 +549,29 @@ def mutate(db, p, op, a, public=False):
         if op == "answer":
             r["stack"].append(s.answers.copy())
             respond(s, a)
+            record_client_decision(
+                db, p["id"], r["link"], a.id, a.value, actor, a.key, is_undone=False
+            )
         elif op == "undo":
             if not r["stack"]:
                 deny("Nothing to undo.")
-            s.answers = r["stack"].pop()
+            prev_answers = r["stack"].pop()
+            changed_keys = [
+                k for k in set(s.answers) | set(prev_answers)
+                if s.answers.get(k) != prev_answers.get(k)
+            ]
+            s.answers = prev_answers
+            for ck in changed_keys:
+                record_client_decision(
+                    db,
+                    p["id"],
+                    r["link"],
+                    ck,
+                    prev_answers.get(ck, "Undone"),
+                    actor,
+                    f"{a.key}:{ck}" if len(changed_keys) > 1 else a.key,
+                    is_undone=True,
+                )
         else:
             if any(k not in s.answers for k in calculate(s)["active"]):
                 deny("Answer the remaining questions first.")
@@ -310,12 +612,17 @@ def mutate(db, p, op, a, public=False):
         )
     elif op == "acceptOutcome":
         t = next(
-            t
-            for t in p["threads"]
-            if t["id"] == a.id
-            and t["kind"] == "outcome"
-            and (not public or t["link"] == r["link"])
+            (
+                t
+                for t in p["threads"]
+                if t["id"] == a.id
+                and t["kind"] == "outcome"
+                and (not public or (r and t["link"] == r["link"]))
+            ),
+            None,
         )
+        if not t:
+            deny("Meeting outcome not found.", 404)
         if actor in t["confirmed"]:
             deny("Outcome already acknowledged.")
         t["confirmed"].append(actor)
@@ -335,46 +642,11 @@ def mutate(db, p, op, a, public=False):
         if not r or not r["submitted"] or r["stale"] or r["expires"] <= time.time():
             deny("A current submitted review is required.")
         state = calculate(d)
-        if state["pending"] or state["conflicts"] or state["unknown"]:
-            deny("Resolve open decisions, pricing and conflicts first.")
+        critical = [c for c in build_conflicts(d, state) if c["severity"] == "critical"]
+        if state["pending"] or state["conflicts"] or state["unknown"] or critical:
+            deny("Resolve open decisions, pricing and conflicts first.", 409)
         invalidate(p)
-        rows = lines(d)
-        prior = next(
-            (v["rows"] for v in reversed(vs) if v["status"] == "Confirmed"), {}
-        )
-        diff = {k: [] for k in ("Added", "Removed", "Modified", "Unchanged")}
-        for k in dict.fromkeys([*rows, *prior]):
-            kind = (
-                "Added"
-                if k not in prior
-                else "Removed"
-                if k not in rows
-                else "Modified"
-                if rows[k] != prior[k]
-                else "Unchanged"
-            )
-            prefix = k + ": " if len(k) not in (32, 36) else ""
-            diff[kind].append(
-                prefix
-                + (
-                    prior[k] + " → " + rows[k]
-                    if kind == "Modified"
-                    else rows.get(k, prior.get(k))
-                )
-            )
-        vs.append(
-            dict(
-                sources={i.id: i.evidence.model_dump() for i in d.items if i.evidence},
-                number=len(vs) + 1,
-                title=d.title,
-                date=now(),
-                status="Awaiting approvals",
-                approvals={},
-                rows=rows,
-                diff=diff,
-                link=r["link"],
-            )
-        )
+        vs.append(build_version_snapshot(p, d, state, vs, r["link"]))
     elif op == "confirm":
         if (
             not vs
@@ -395,45 +667,26 @@ def mutate(db, p, op, a, public=False):
             deny("A confirmed baseline and a message are required.")
         src = Source(text=a.value, date=now())
         d.sources.append(src)
-        terms = set(re.findall(r"\w+", subject(a.value))) - set(
-            "a an i would you need to please add the we want for make it can and".split()
-        )
-        rows = baseline["rows"]
-        matches = [
-            (len(terms.intersection(re.findall(r"\w+", subject(v)))), k, v)
-            for k, v in rows.items()
-            if len(k) in (32, 36)
-        ]
-        score, k, prior = max(matches, default=(0, "", ""))
-        original = baseline.get("sources", {}).get(k)
-        kind = (
-            "Unclear"
-            if not terms or "?" in a.value
-            else "New"
-            if not score
-            else "Previously excluded"
-            if "· Excluded" in prior
-            else "Already included"
-            if terms.issubset(set(re.findall(r"\w+", subject(prior))))
-            else "Modified"
-        )
+        kind, canonical_class, prior_ref = _classify_scope_request(baseline, a.value)
         p["changes"].append(
             dict(
                 id=src.id,
                 text=a.value,
-                prior=original["quote"]
-                if original and score
-                else prior
-                if score
-                else "",
+                prior=prior_ref,
                 kind=kind,
+                classification=canonical_class,
                 baseline=baseline["number"],
                 merged=False,
+                date=now(),
             )
         )
         p["draft"] = d.model_dump()
     elif op == "merge":
-        change = next(x for x in p["changes"] if x["id"] == a.id and not x["merged"])
+        change = next(
+            (x for x in p["changes"] if x["id"] == a.id and not x["merged"]), None
+        )
+        if not change:
+            deny("Scope change not found or already merged.", 404)
         t = change["text"]
         d.items.append(
             Item(
