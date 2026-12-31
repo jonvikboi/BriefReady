@@ -99,7 +99,7 @@ def analyse(a):
             matched = True
             if responsibility:
                 break
-        if not matched and not re.search(r"budget|₹|\$|£|€", clause, re.I):
+        if not matched and not re.search(r"₹|\$|£|€|\b(?:INR|USD|GBP|EUR)\s*\d", clause, re.I):
             add(clause[:500], start, end, "Unclear", "Context")
     amounts = list(
         re.finditer(
@@ -108,11 +108,21 @@ def analyse(a):
     )
     for m in amounts:
         code = m[1].upper()
+        context = (
+            re.split(r"[.!?\n]", s[:m.start()])[-1]
+            + m[0]
+            + re.split(r"[.!?\n]", s[m.end():])[0]
+        )
         if (
             len(amounts) == 1
-            and re.search("budget", s, re.I)
+            and re.search(r"\bbudget\b", context, re.I)
+            and not re.search(r"\b(if|maybe|might|not|without|unless|could)\b", context, re.I)
             and len(m[2]) < 15
-            and re.search(r"\d", m[2])
+            and re.fullmatch(
+                r"(?:\d+|\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})+,\d{3})(?:\.\d{1,2})?",
+                m[2].removesuffix(","),
+            )
+            and not re.match(r"[.\d]\d|[a-zA-Z]", s[m.end():])
         ):
             n = int(Decimal(m[2].replace(",", "")) * (100000 if m[3] else 100))
             if n <= 10**14:
@@ -185,6 +195,8 @@ def calculate(d):
                 raise ValueError(
                     "Missing dependency or circular question. Check your selection."
                 )
+            if cards[p.parent].kind != "binary":
+                raise ValueError("A dependency needs a yes/no parent question.")
             seen.add(p.parent)
             if (
                 p.relation in ("Follow-up", "Prerequisite")
@@ -291,4 +303,6 @@ def lines(d):
         ("Amount for agreement", d.agreed),
     ]:
         rows[k] = f"{d.currency} {v / 100:.2f}" if v != None else "To be confirmed"
+    if state["unknown"]:
+        rows["Estimate"] += " (incomplete, unpriced extras: " + ", ".join(state["unknown"]) + ")"
     return rows

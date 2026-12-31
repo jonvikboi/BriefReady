@@ -1,5 +1,20 @@
 # BriefReady implementation log
 
+## Master brief follow-up plan
+
+Resume from the working draft and two-party journey. Check evidence and money extraction, isolate client snapshots, align preview with live decisions, and connect change-only reviews. Then run the local evaluation, release checks and responsive screenshot review. Keep future marketplace work outside this release.
+
+### Decisions and verification
+
+- Reused the existing visual theme, guest analysis and local database. The practice deck uses synthetic options, stays in component memory and never creates a workspace record. Live reviews and the preview share the card component.
+- Added phone and mouse drag cues, keyboard choices, a vertical grip and reduced-motion controls. Kept typed responses for nonbinary decisions. A client decision remains a preference until the separate version acknowledgement.
+- Changed the client version payload to an explicit list of fields. Nested evidence and edit history remain private. History can now open one proposed change for review without sharing the original exclusion quote or rewriting the baseline.
+- Fixed dependent answer pruning and preview undo. A partial estimate can identify an overrun but cannot establish that the scope fits. Added tests for ambiguous budgets, private versions, duplicate acknowledgements and new-review pricing.
+- Ran `python -m pytest apps/api -q` with 23 passes and one Starlette deprecation warning. Regenerated the API contract via `npm run contracts`. The 80 synthetic development inputs passed the rules evaluation. No paid provider calls, participant studies or live cloud writes were performed.
+- The browser journey caught a keyboard-inaccessible activity pane in History. Added keyboard focus and confirmed the extended two-party journey passed. The screenshot checks include the desktop, mobile and landscape price card.
+- Passed `npm run build`, `npm run lint`, `npm run typecheck` and `npm test` (3 unit tests). The standalone type check was repeated after the development server regenerated its route files. The full browser run passed 9 tests. After adding the practice page and moving the buttons into the shared card, `npm run e2e -- swipe.spec.ts tools.spec.ts journey.spec.ts` passed all 5 targeted tests, including touch emulation, keyboard, mouse, both grip directions and replay. See [phone](docs/screens/swipe-phone.png) and [desktop drag](docs/screens/swipe-desktop.png).
+- Next task: validate the 28% drag threshold and scrolling on physical iOS and Android phones. Local Chrome touch emulation cannot establish real-device usability. The 20 reserved evaluation cases and participant pilot remain untouched.
+
 Started from the supplied master brief in an otherwise empty workspace. The plan was to finish a temporary draft first, then evidence, persistence, client decisions, approval and release checks.
 
 - Built the editorial composer, manual and limited analysis, source spans, keyboard editing, copy fallback, Markdown and print.

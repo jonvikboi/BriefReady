@@ -17,3 +17,4 @@ export default function Layout({ children }: { children: React.ReactNode }) {
 import "../styles/workspace.css";
 import "../styles/home.css";
 import "../styles/interiors.css";
+import "../styles/deck.css";

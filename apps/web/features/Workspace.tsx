@@ -61,11 +61,18 @@ export default function Workspace() {
   };
   useEffect(() => {
     let cancelled = false;
+    // Opening another fragment invitation in this tab doesn't remount the page.
+    const replaceReview = () => {
+      if (location.pathname === "/review" && location.hash.length > 1)
+        location.reload();
+    };
+    window.addEventListener("hashchange", replaceReview);
     async function init() {
       const [, path, pid, part] = location.pathname.split("/");
       if (path === "review") {
         const token = location.hash.slice(1) || pid;
         if (token) {
+          sessionStorage.removeItem("review");
           sessionStorage.exchange = token;
           history.replaceState(null, "", "/review");
         }
@@ -114,6 +121,7 @@ export default function Workspace() {
     });
     return () => {
       cancelled = true;
+      window.removeEventListener("hashchange", replaceReview);
     };
   }, []);
   useEffect(() => {
@@ -222,10 +230,14 @@ export default function Workspace() {
               }
             : i;
         });
+        const calculated = await api<
+          Pick<Project, "state" | "rows"> & { answers: Draft["answers"] }
+        >("/calculate", draft);
         r = {
           ...p!,
-          draft,
-          ...(await api<Pick<Project, "state" | "rows">>("/calculate", draft)),
+          draft: { ...draft, answers: calculated.answers },
+          state: calculated.state,
+          rows: calculated.rows,
         };
       } else
         r = await api<Project>(
@@ -320,7 +332,10 @@ export default function Workspace() {
                 </small>
               </div>
               <div className="inline">
-                <CopyButton label="Copy checklist" value={checklist(p.draft)} />
+                <CopyButton
+                  label="Copy checklist"
+                  value={checklist(p.draft, p.status === "Confirmed")}
+                />
                 {viewer ? (
                   <small>View only</small>
                 ) : id ? (

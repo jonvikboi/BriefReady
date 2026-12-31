@@ -164,6 +164,23 @@ test("Myntra request through joint acknowledgement", async ({
   await expect(c.getByText(/Review unavailable|revoked/).first()).toBeVisible({
     timeout: 8000,
   });
+  await click(p, "History");
+  await p.getByText("Review this change only").click();
+  await p.getByLabel("Additional cost").fill("2000");
+  await p.getByLabel("Additional person-days").fill("2");
+  await click(p, "Create change review");
+  const changeLink = await p.getByLabel("Change review link").inputValue();
+  await c.goto("about:blank");
+  await c.goto(changeLink);
+  await expect(
+    c.getByRole("heading", { name: /Please add a mobile app/ }),
+  ).toBeVisible();
+  await expect(c.getByText("Add order tracking?")).toHaveCount(0);
+  await expect(c.getByText(/above the budget you shared/)).toBeVisible();
+  await click(c, "Exclude");
+  await click(c, "Submit answers");
+  await expect(c.getByText("Answers submitted")).toBeVisible();
+  await expect(p.getByText(/Client link acknowledged version 1/)).toBeVisible();
   await c.close();
   const axe = await new AxeBuilder({ page: p }).analyze();
   expect(

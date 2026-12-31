@@ -1,0 +1,210 @@
+@media screen {
+  body:has(.swipeDeck) {
+    overflow-x: clip;
+  }
+  .portal:has(.swipeDeck) {
+    margin-block: clamp(14px, 3vh, 32px);
+    padding-bottom: max(14px, env(safe-area-inset-bottom));
+  }
+  .portal .review:has(.swipeDeck) {
+    margin-top: 14px;
+  }
+  .review:has(.swipeDeck) > p {
+    font-size: 0.92rem;
+    margin-block: 4px;
+  }
+  .deckProgress {
+    display: flex;
+    gap: 5px;
+    margin-bottom: 16px;
+  }
+  .deckProgress i {
+    height: 5px;
+    border-radius: 6px;
+    background: var(--rule);
+    flex: 1;
+  }
+  .deckProgress [data-state="current"] {
+    background: var(--action);
+  }
+  .deckProgress [data-state="answered"] {
+    background: var(--good);
+  }
+  .swipeDeck {
+    position: relative;
+    isolation: isolate;
+    margin: 0 0 22px;
+  }
+  .swipeDeck:not([data-depth="0"])::before,
+  .swipeDeck[data-depth="2"]::after {
+    content: "";
+    position: absolute;
+    inset: 12px 10px -8px;
+    background: #f8faff;
+    border: 1px solid #bcc8e6;
+    border-radius: 20px;
+    z-index: -1;
+    box-shadow: 0 6px 14px #19294012;
+  }
+  .swipeDeck[data-depth="2"]::after {
+    inset: 22px 20px -15px;
+    z-index: -2;
+    background: #e4ebfa;
+  }
+  .review .swipeDeck .swipeCard {
+    --gutter: clamp(12px, 4vw, 20px);
+    position: relative;
+    margin: 0;
+    padding: 0 var(--gutter) 12px;
+    border-radius: 20px;
+    background: white;
+    overflow: hidden;
+    box-shadow:
+      0 10px 22px #10265314,
+      0 2px 5px #1026530a;
+  }
+  .swipeCard[data-binary="true"] {
+    cursor: grab;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .swipeCard[data-binary="true"]:active {
+    cursor: grabbing;
+  }
+  .swipeCard[data-binary="false"] {
+    touch-action: auto;
+  }
+  .swipeCard input {
+    user-select: text;
+  }
+  .deckBanner {
+    display: grid;
+    grid-template-columns: 1fr 50px 1fr;
+    align-items: center;
+    margin-inline: calc(-1 * var(--gutter));
+    padding: 8px 14px 16px;
+    background: #fdf4db url(/ridge.webp) center 76% / cover;
+  }
+  .deckBanner[data-scene="1"] {
+    background-position: right 69%;
+  }
+  .deckBanner[data-scene="2"] {
+    background-position: left 84%;
+  }
+  .deckBanner span,
+  .deckBanner .handle {
+    background: #fffffff5;
+    border-radius: 30px;
+    line-height: 1.3;
+    color: #20365d;
+    font-weight: 700;
+    font-size: 0.81rem;
+    padding: 6px 11px;
+    justify-self: start;
+  }
+  .deckBanner span:last-child {
+    justify-self: end;
+    font-variant-numeric: tabular-nums;
+  }
+  .deckBanner .handle {
+    justify-self: center;
+    padding: 10px 8px;
+    cursor: ns-resize;
+  }
+  .review .swipeCard h2 {
+    margin: 16px 0 6px;
+    line-height: 1.1;
+  }
+  .swipeCard > p {
+    font-size: 0.96rem;
+    margin: 0 0 12px;
+  }
+  .review .swipeCard .impact {
+    border-radius: 13px;
+    margin: 12px 0;
+    padding: 12px;
+  }
+  .review .swipeCard fieldset {
+    margin-top: 10px;
+  }
+  .review .swipeChoices button.border {
+    border-radius: 28px;
+    border: 1.5px solid currentColor;
+    font-weight: 750;
+    min-height: 52px;
+    transition: transform 0.14s ease;
+  }
+  .review .swipeChoices button.border:first-child {
+    background: #fff2ee;
+    color: #973929;
+  }
+  .review .swipeChoices button.border:last-child {
+    background: #e6faf2;
+    color: #11634b;
+  }
+  .swipeChoices button:hover {
+    transform: translateY(-2px);
+  }
+  .swipeChoices button:active {
+    transform: scale(0.96);
+  }
+  .swipeGuide {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+  .swipeGuide svg {
+    width: 16px;
+  }
+  .swipeStamp {
+    display: flex;
+    align-items: center;
+    position: absolute;
+    top: 22px;
+    left: 14px;
+    color: var(--good);
+    border: 3px solid currentColor;
+    border-radius: 9px;
+    text-transform: uppercase;
+    font-size: 1.18rem;
+    font-weight: 850;
+    letter-spacing: 0.09em;
+    gap: 4px;
+    padding: 5px 10px;
+    background: white;
+    transform: rotate(-9deg);
+    box-shadow: 0 4px 12px #19294020;
+    pointer-events: none;
+  }
+  [data-cue="Exclude"] .swipeStamp {
+    left: auto;
+    right: 14px;
+    transform: rotate(9deg);
+    color: var(--bad);
+  }
+  [data-cue="Discuss"] .swipeStamp,
+  [data-cue="Deferred"] .swipeStamp {
+    color: var(--hover);
+  }
+  @media (max-height: 780px), (max-width: 380px) {
+    .deckBanner {
+      padding-block: 2px;
+    }
+    .review .swipeCard h2 {
+      font-size: 1.5rem;
+    }
+    .portal:has(.swipeDeck) {
+      margin-top: 12px;
+      padding-top: 14px;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .swipeChoices button:hover,
+    .swipeChoices button:active {
+      transform: none;
+    }
+  }
+}

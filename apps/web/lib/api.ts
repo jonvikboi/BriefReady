@@ -58,6 +58,8 @@ export type Project = {
   }[];
   changes: {
     id: string;
+    card_id?: string;
+    classification?: string;
     text: string;
     kind: string;
     prior: string;
@@ -78,7 +80,7 @@ export type Project = {
 };
 export type Write = (
   op: string,
-  data?: Partial<S["Action"]>,
+  data?: Partial<S["Action"] & S["DeltaReviewCreateRequest"]>,
 ) => Promise<Project | undefined>;
 export type Props = { p: Project; write: Write; busy: boolean };
 export const uid = () => crypto.randomUUID();
@@ -122,7 +124,17 @@ export const money = (d: Draft, n: number | null) =>
         minimumFractionDigits: n % 100 ? 2 : 0,
       }).format(n / 100);
 export const date = (v: string) => new Date(v).toLocaleString();
-export function checklist(d: Draft) {
+const subject = (value: string) =>
+  value
+    .toLowerCase()
+    .replace(/\bapplication\b/g, "app")
+    .replace(/^[ .?]+|[ .?]+$/g, "");
+export function checklist(d: Draft, confirmed = false) {
+  const excluded = new Set(
+    d.items
+      .filter((i) => i.classification === "Excluded")
+      .map((i) => subject(i.title)),
+  );
   return [
     ...d.items
       .filter(
@@ -132,11 +144,7 @@ export function checklist(d: Draft) {
           !d.cards.some(
             (c) => c.item === i.id && d.answers[c.id] === "Exclude",
           ) &&
-          !d.items.some(
-            (j) =>
-              j.classification === "Excluded" &&
-              j.title.toLowerCase() === i.title.toLowerCase(),
-          ),
+          !excluded.has(subject(i.title)),
       )
       .map(
         (i) => "- [" + (i.done ? "x" : " ") + "] " + i.title + " " + i.detail,
@@ -147,10 +155,15 @@ export function checklist(d: Draft) {
           c.kind === "binary" &&
           d.answers[c.id] === "Include" &&
           !d.items.some(
-            (i) => i.id === c.item && i.classification === "Excluded",
+            (i) => i.id === c.item && excluded.has(subject(i.title)),
           ),
       )
-      .map((c) => "- [ ] " + c.question + " (pending joint approval)"),
+      .map(
+        (c) =>
+          "- [ ] " +
+          c.question +
+          (confirmed ? "" : " (pending joint approval)"),
+      ),
   ].join("\n");
 }
 export const questions = (p: Project, limit = 5) =>

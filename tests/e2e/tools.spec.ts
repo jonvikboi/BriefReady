@@ -75,3 +75,62 @@ test("profile, budget comparison and live team permissions", async ({
   });
   await peer.close();
 });
+
+test("preview keeps dependent edits and undo local, even when a child is listed first", async ({
+  page,
+}) => {
+  const api = page.request;
+  const email = "preview-flow" + Date.now() + "@example.org";
+  await api.post("/api/v1/auth/register", {
+    data: { email, password: "ExamplePass123!" },
+  });
+  const draft = {
+    title: "Delivery",
+    base: 1800000,
+    budget: 2000000,
+    cards: [
+      {
+        id: "carrier",
+        kind: "binary",
+        question: "Add a courier?",
+        parent: "tracking",
+        price: 50000,
+      },
+      {
+        id: "tracking",
+        kind: "binary",
+        question: "Track orders?",
+        price: 300000,
+      },
+    ],
+  };
+  const p = await (
+    await api.post("/api/v1/projects", {
+      data: { draft, rev: 0, key: crypto.randomUUID() },
+    })
+  ).json();
+  await page.goto("/projects/" + p.id + "/review");
+  await page.getByRole("checkbox", { name: "Track orders?" }).check();
+  await page.getByRole("checkbox", { name: "Add a courier?" }).check();
+  const preview = page.locator(".review");
+  const action = (name: string) =>
+    preview.getByRole("button", { name, exact: true }).click({ timeout: 8000 });
+  await action("Include");
+  await expect(
+    preview.getByRole("heading", { name: "Add a courier?" }),
+  ).toBeVisible();
+  await action("Include");
+  await expect(preview.locator(".price")).toHaveText("₹21,500");
+  await preview
+    .locator(".questionRow")
+    .filter({ hasText: "Track orders?" })
+    .getByText("Edit")
+    .click();
+  await action("Exclude");
+  await expect(preview.locator(".price")).toHaveText("₹18,000");
+  await action("Undo");
+  await expect(preview.locator(".price")).toHaveText("₹21,500");
+  const persisted = await (await api.get("/api/v1/projects/" + p.id)).json();
+  expect(persisted.draft.answers).toEqual({});
+  expect(persisted.rev).toBe(p.rev);
+});

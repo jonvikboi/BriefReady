@@ -1,21 +1,17 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { QRCodeSVG } from "qrcode.react";
-import { motion, useReducedMotion } from "motion/react";
+import { SwipeCard } from "./SwipeCard";
 import {
   ArrowUp,
   ArrowDown,
-  Check,
-  Clock,
-  GripHorizontal,
   MessageCircle,
   Pencil,
   Plus,
   Undo2,
-  X,
 } from "lucide-react";
 import { api, Card, Props, Project, uid, money } from "../lib/api";
 import { CopyButton, Modal } from "../components/Common";
-import { Budget } from "./Editor";
+import { Budget, DecisionField } from "./Editor";
 import { Discussion, Versions } from "./Scope";
 
 const minor = (v: FormDataEntryValue | null) =>
@@ -41,12 +37,18 @@ export function Builder({ p, write, busy }: Props) {
     [link, share] = useState(""),
     [days, set] = useState(7),
     [preview, show] = useState<Project>(),
+    [testing, test] = useState(false),
     [error, fail] = useState("");
+  const stack = useRef<Project[]>([]),
+    generation = useRef(0);
   useEffect(() => {
     let cancelled = false;
     async function load() {
+      generation.current++;
+      stack.current = [];
+      test(false);
+      show(undefined);
       if (!ids.length) {
-        show(undefined);
         fail("");
         return;
       }
@@ -229,23 +231,36 @@ export function Builder({ p, write, busy }: Props) {
           <Portal
             key={ids.join()}
             p={preview}
-            busy={busy}
+            busy={busy || testing}
             preview
             write={async (op, a) => {
+              if (testing) return;
+              if (op === "undo") {
+                const previous = stack.current.pop();
+                if (previous) show(previous);
+                fail("");
+                return previous;
+              }
+              const request = generation.current;
+              test(true);
               try {
                 const answers = { ...preview.draft.answers };
-                if (op === "undo") delete answers[Object.keys(answers).at(-1)!];
-                else if (a?.id) answers[a.id] = a.value || "";
+                if (a?.id) answers[a.id] = a.value || "";
                 const v = await api<Project>("/projects/" + p.id + "/preview", {
                   ids,
                   key: uid(),
                   rev: p.rev,
                   draft: { ...preview.draft, answers },
                 });
-                show({ ...v, undo: !!Object.keys(v.draft.answers).length });
+                if (request !== generation.current) return;
+                stack.current.push(preview);
+                fail("");
+                show({ ...v, undo: true });
                 return v;
               } catch (e) {
-                fail((e as Error).message);
+                if (request === generation.current) fail((e as Error).message);
+              } finally {
+                if (request === generation.current) test(false);
               }
             }}
           />
@@ -262,7 +277,13 @@ export function Builder({ p, write, busy }: Props) {
         </label>
         <button
           disabled={
-            !!error || !preview || busy || !ids.length || days < 1 || days > 90
+            !!error ||
+            !preview ||
+            testing ||
+            busy ||
+            !ids.length ||
+            days < 1 ||
+            days > 90
           }
           className="primary wide"
           onClick={async () => {
@@ -466,7 +487,7 @@ export function Portal({
   const [editing, edit] = useState(""),
     [discuss, talk] = useState(false),
     [anchor, select] = useState("");
-  const reduced = useReducedMotion();
+
   const active = d.cards.filter((c) => s.active.includes(c.id)),
     c =
       active.find((c) => c.id === editing) ||
@@ -478,7 +499,9 @@ export function Portal({
         select(c.id);
         talk(true);
       }
+      return true;
     }
+    return false;
   }
   if (p.stale)
     return (
@@ -511,7 +534,7 @@ export function Portal({
       </p>
       {!p.submitted && (
         <div className="row">
-          <small>
+          <small role="status">
             {active.filter((x) => d.answers[x.id]).length} of {active.length}{" "}
             answered
           </small>
@@ -526,41 +549,36 @@ export function Portal({
           </button>
         </div>
       )}
+      {!p.submitted && (
+        <div className="deckProgress" aria-hidden>
+          {active.map((item) => (
+            <i
+              key={item.id}
+              data-state={
+                item === c
+                  ? "current"
+                  : d.answers[item.id]
+                    ? "answered"
+                    : "next"
+              }
+            />
+          ))}
+        </div>
+      )}
       {c && !p.submitted ? (
-        <motion.section
-          className="paper card"
+        <SwipeCard
           key={c.id}
-          drag={binary && !busy ? "x" : false}
-          dragConstraints={{ left: 0, right: 0 }}
-          dragElastic={0.4}
-          dragSnapToOrigin
-          dragMomentum={false}
-          transition={{ duration: reduced ? 0 : 0.2 }}
-          onDragEnd={(e, i) => {
-            const dx = i.offset.x;
-            if (
-              Math.abs(dx) >
-                Math.max(46, Math.min(window.innerWidth, 460) * 0.28) ||
-              (Math.abs(dx) > 40 && Math.abs(i.velocity.x) > 550)
-            )
-              choose(dx > 0 ? "Include" : "Exclude");
-          }}
+          group={c.group}
+          binary={binary}
+          busy={busy}
+          decide={choose}
+          number={active.indexOf(c) + 1}
+          remaining={
+            active.filter((item) => item.id !== c.id && !d.answers[item.id])
+              .length
+          }
         >
-          <motion.div
-            className="handle"
-            drag="y"
-            dragConstraints={{ top: 0, bottom: 0 }}
-            dragPropagation={false}
-            dragMomentum={false}
-            onDragEnd={(e, i) => {
-              if (i.offset.y > 65) choose("Deferred");
-              else if (i.offset.y < -65) talk(true);
-            }}
-          >
-            <GripHorizontal />
-          </motion.div>
-          <small>{c.group}</small>
-          <h2>{c.question}</h2>
+          <h2 aria-live="polite">{c.question}</h2>
           <p>{c.reason}</p>
           {binary && (
             <div className="impact">
@@ -592,19 +610,9 @@ export function Portal({
               {s.unknown.length > 0 && <p>Other extras remain unpriced.</p>}
             </div>
           )}
-          <fieldset disabled={busy}>
-            {binary ? (
-              <div className="grid2">
-                <button className="border" onClick={() => choose("Exclude")}>
-                  <X />
-                  Exclude
-                </button>
-                <button className="border" onClick={() => choose("Include")}>
-                  <Check />
-                  Include
-                </button>
-              </div>
-            ) : (
+          {!binary && (
+            <fieldset disabled={busy}>
+              {" "}
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -613,47 +621,17 @@ export function Portal({
                   );
                 }}
               >
-                {["checkbox", "radio"].includes(c.kind) ? (
-                  c.options.map((v) => (
-                    <label key={v} className="inline">
-                      <input
-                        type={c.kind}
-                        name="value"
-                        value={v}
-                        defaultChecked={d.answers[c.id]
-                          ?.split(" | ")
-                          .includes(v)}
-                      />
-                      {v}
-                    </label>
-                  ))
-                ) : (
-                  <label>
-                    Your answer {c.kind === "amount" && d.currency}
-                    <input
-                      name="value"
-                      required
-                      type={c.kind === "amount" ? "number" : c.kind}
-                      step="any"
-                      defaultValue={d.answers[c.id]}
-                    />
-                  </label>
-                )}
+                <DecisionField
+                  card={c}
+                  value={d.answers[c.id]}
+                  currency={d.currency}
+                  label="Your answer"
+                />
                 <button className="primary wide">Save answer</button>
               </form>
-            )}
-            <div className="grid2">
-              <button onClick={() => choose("Discuss")}>
-                <MessageCircle />
-                Discuss
-              </button>
-              <button onClick={() => choose("Deferred")}>
-                <Clock />
-                Decide later
-              </button>
-            </div>
-          </fieldset>
-        </motion.section>
+            </fieldset>
+          )}{" "}
+        </SwipeCard>
       ) : (
         <>
           <h2>{p.submitted ? "Answers submitted" : "Review answers"}</h2>

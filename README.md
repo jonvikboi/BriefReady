@@ -47,8 +47,13 @@ Open [BriefReady](http://127.0.0.1:3000). [Health](http://127.0.0.1:8000/health)
 * **Settings** lets you save your name, organization, time zone and bio.
 * **Team** lets an owner grant, change or remove access by email. Editors can manage reviews. Viewers can read and export the brief. Both roles can access internal project data. No email is sent. Local authentication does not verify email ownership, so use trusted local accounts and synthetic data.
 * **Budget** compares binary options after you set a base estimate in Review. Enter a limit, mark required features and set priorities from 1 to 5. Results are advisory and do not change answers or terms.
+* **History** compares a later message with the last confirmed scope. Expand **Review this change only**, check the wording, enter cost and effort, and create a private link. This replaces the previous invitation and preserves earlier versions. Only send the link after checking the question. The client sees the proposed change, budget and estimate. Submitting a preference leaves joint approval for a separate step.
 
 ## Five-Minute Demonstration
+
+Open [the practice deck](http://127.0.0.1:3000/swipe) to try three example decisions on a phone-sized screen or laptop. The practice deck stays in memory and does not create a project.
+
+On a yes/no review card, swipe or drag right to include and left to exclude. Release after the label appears. Drag the centre grip up to discuss or down to decide later. With the card focused, use the left and right arrow keys. Every choice also has a button. Undo remains available until submission.
 
 1. Choose **Try an example**, then **Analyse request**. Choose **Online payments**, check the highlighted words and return. Edit project details and copy the checklist and questions (works without sharing with a client).
 2. Choose **Sign in to save or share**, create an account and keep the recovery code private. Select **Continue** and explicitly **Save project**.

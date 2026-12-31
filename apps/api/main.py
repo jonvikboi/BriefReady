@@ -19,7 +19,7 @@ from .app.provider import enhance
 from .app.realtime import broker
 from .app.routes_extended import router as extended_router
 from .app.schemas import Action, Analysis, Auth, Draft, Link
-from .app.services import mutate, new, respond, select, view
+from .app.services import mutate, new, prune_answers, select, validate, view
 from .app.storage import (
     auth,
     deny,
@@ -146,7 +146,8 @@ async def analysis(a: Analysis):
 
 @api.post("/calculate")
 def compute(d: Draft):
-    return dict(state=calculate(d), rows=lines(d))
+    prune_answers(d)
+    return dict(state=calculate(d), rows=lines(d), answers=d.answers)
 
 
 def user(db, req):
@@ -286,16 +287,16 @@ def change(pid: str, op: str, a: Action, req: Request):
         roles = ("owner",) if op == "archive" else ("owner", "editor")
         p = load(db, pid, user(db, req), required_roles=roles)
         if op == "preview":
+            if a.rev != p["rev"]:
+                deny("Project changed. Refresh the preview.", 409)
             s = select(Draft(**p["draft"]), a.ids)
             if a.draft:
+                # The builder allows a child to precede its parent in display order.
+                s.answers = dict(a.draft.answers)
+                prune_answers(s)
                 for c in s.cards:
-                    if c.id in a.draft.answers:
-                        respond(
-                            s,
-                            Action(
-                                id=c.id, value=a.draft.answers[c.id], rev=0, key=a.key
-                            ),
-                        )
+                    if c.id in s.answers:
+                        validate(c, s.answers[c.id])
             return dict(draft=s, state=calculate(s))
         out, snap, open_disc = write(db, p, "message" if op == "discussions" else op, a)
     if snap is not None:

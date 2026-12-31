@@ -2,6 +2,7 @@ import pytest
 from fastapi import HTTPException
 
 from .app.domain import analyse, calculate
+from .app.budget import compute_budget_breakdown
 from .app.schemas import Action, Analysis, Card, Draft, uid
 from .app.services import mutate, new, select, view
 from .app.storage import save, transaction
@@ -35,7 +36,12 @@ def test_versions_and_private_discussion(tmp_path, monkeypatch):
         act("acceptOutcome", True, id=p["threads"][-1]["id"])
         assert len(p["draft"]["items"]) == 2
         act("versions")
+        public_version = view(p, True)["versions"][0]
+        assert set(public_version) == {"number", "title", "date", "status", "approvals", "rows", "diff"}
+        assert "Don't include a mobile application." not in str(public_version)
         act("confirm", version=1)
+        with pytest.raises(HTTPException):
+            act("confirm", version=1)
         draft = Draft(**p["draft"])
         draft.timeline = "By 20 May"
         act("edit", draft=draft)
@@ -51,6 +57,14 @@ def test_versions_and_private_discussion(tmp_path, monkeypatch):
         assert p["versions"][-1]["status"] == "Confirmed"
         assert len(p["draft"]["items"]) == 3
         assert p["draft"]["items"][-1]["classification"] == "Suggested"
+        from .app.services import create_delta_review_for_changes
+
+        change = p["changes"][-1]["id"]
+        _, ids = create_delta_review_for_changes(db, p, [change], prices_minor={change: 10000})
+        assert "Don't include" not in str(view(p, True))
+        act("answer", True, id=ids[0], value="Include")
+        assert any("contradicts exclusion" in msg for msg in view(p)["state"]["conflicts"])
+        assert p["versions"][-1]["status"] == "Confirmed"
 
 
 def test_cost_and_dependencies():
@@ -72,6 +86,14 @@ def test_cost_and_dependencies():
     assert calculate(Draft(cards=[a], answers={a.id: "Include"}))["total"] is None
 
 
+def test_unpriced_extra_cannot_prove_affordability():
+    card = Card(question="Tracking?", kind="binary")
+    d = Draft(cards=[card], base=1800000, budget=2000000, answers={card.id:"Include"})
+    costs = compute_budget_breakdown(d, calculate(d))
+    assert costs["within_budget"] is None and costs["budget_difference_minor"] is None
+    assert not costs["estimate_complete"]
+
+
 def test_negation_and_manual():
     d = analyse(Analysis(text="Build a website. No website. Budget 20k."))
     assert d.budget is None and calculate(d)["conflicts"]
@@ -79,3 +101,31 @@ def test_negation_and_manual():
     d = analyse(Analysis(text="If we have money left, add payments."))
     assert d.items[0].classification == "Unclear"
     assert d.items[0].evidence.quote.startswith("If")
+
+
+def test_budget_context_and_ambiguity():
+    for text in ("Budget undecided. Hosting costs ₹800.", "If the budget is ₹500, add login.",
+                 "Budget ₹2,0,000", "Budget 20k"):
+        draft = analyse(Analysis(text=text))
+        assert draft.budget is None
+        assert any(i.classification == "Unclear" for i in draft.items)
+    assert analyse(Analysis(text="Budget ₹1,25,000.50")).budget == 12500050
+
+
+def test_reopening_parent_clears_hidden_cost_and_preview_preserves_draft(tmp_path, monkeypatch):
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "followup.db"))
+    parent = Card(question="Tracking?", kind="binary", price=300000, item="tracking")
+    child = Card(question="Courier?", kind="binary", parent=parent.id, price=50000)
+    draft = Draft(cards=[child, parent], base=1800000, answers={parent.id:"Include", child.id:"Include"})
+    original = draft.model_copy(deep=True)
+    assert select(draft, [parent.id]).base == 1800000
+    assert draft == original
+    p = new(draft, "owner")
+    with transaction() as db:
+        save(db, p)
+        mutate(db, p, "reviews", Action(rev=0, key=uid(), ids=[parent.id]))
+        mutate(db, p, "answer", Action(rev=1, key=uid(), id=parent.id, value="Include"), True)
+        assert view(p)["state"]["total"] == view(p, True)["state"]["total"] == 2100000
+        assert child.id in view(p)["state"]["pending"]
+        assert "Courier?" not in str(view(p, True))
