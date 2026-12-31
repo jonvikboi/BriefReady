@@ -16,6 +16,7 @@ import {
 import { CopyButton, Modal } from "../components/Common";
 import {
   Props,
+  Card,
   Item,
   Project,
   Draft,
@@ -32,6 +33,54 @@ const icons = {
   Suggested: Lightbulb,
   Excluded: Ban,
 };
+export function DecisionField({
+  card,
+  value,
+  currency,
+  label = "Decision",
+}: {
+  card: Card;
+  value?: string;
+  currency: string;
+  label?: string;
+}) {
+  const previous = value === "Deferred" || value === "Discuss" ? "" : value;
+  if (card.kind === "radio" || card.kind === "checkbox") {
+    return (
+      <fieldset>
+        <legend>{label}</legend>
+        {card.options.map((option) => (
+          <label className="inline" key={option}>
+            <input
+              type={card.kind}
+              name="value"
+              value={option}
+              required={card.kind === "radio"}
+              defaultChecked={previous?.split(" | ").includes(option)}
+            />
+            {option}
+          </label>
+        ))}
+      </fieldset>
+    );
+  }
+  const amount = card.kind === "amount";
+  return (
+    <label>
+      {label}
+      {amount ? " (" + currency + ")" : ""}
+      <input
+        required
+        name="value"
+        type={amount ? "number" : card.kind}
+        min={amount ? 0 : undefined}
+        step={amount ? "0.01" : undefined}
+        maxLength={2000}
+        defaultValue={previous}
+      />
+    </label>
+  );
+}
 export function Budget({ p }: { p: Project }) {
   const { draft: d, state: s } = p;
   return (
@@ -40,7 +89,11 @@ export function Budget({ p }: { p: Project }) {
         <small>Stated budget</small>
         <b>{d.budget === null ? "To be confirmed" : money(d, d.budget)}</b>
       </div>
-      <small>Provisional estimate</small>
+      <small>
+        {s.unknown.length
+          ? "Partial estimate · excludes unpriced extras"
+          : "Provisional estimate"}
+      </small>
       <div className="price">{money(d, s.total)}</div>
       {s.days > 0 && <p>+{s.days} person-days of effort</p>}
       {s.over > 0 && (
@@ -67,13 +120,14 @@ export function Editor({ p, write, busy }: Props) {
     [selected, pick] = useState(""),
     [edit, change] = useState<Item>(),
     [filter, set] = useState("All"),
-    [prev, undo] = useState<Draft>(),
+    [prev, undo] = useState<{ draft: Draft; rev: number }>(),
     [meta, open] = useState(false);
   const index = d.items.findIndex((i) => i.id === selected),
     ev = d.items[index]?.evidence;
   async function save(delta: Partial<Draft>) {
-    if (await write("requirements", { draft: { ...d, ...delta } })) {
-      undo(d);
+    const result = await write("requirements", { draft: { ...d, ...delta } });
+    if (result) {
+      undo({ draft: d, rev: result.rev });
       change(undefined);
       open(false);
     }
@@ -119,30 +173,39 @@ export function Editor({ p, write, busy }: Props) {
             </summary>
             <p>{c.reason}</p>
             <form
+              key={d.answers[c.id] || ""}
               onSubmit={(e) => {
                 e.preventDefault();
                 save({
                   answers: {
                     ...d.answers,
-                    [c.id]: String(new FormData(e.currentTarget).get("value")),
+                    [c.id]: new FormData(e.currentTarget)
+                      .getAll("value")
+                      .join(" | "),
                   },
                 });
               }}
             >
-              <label>
-                Decision
-                {c.kind === "binary" ? (
+              {c.kind === "binary" ? (
+                <label>
+                  Decision
                   <select name="value" defaultValue={d.answers[c.id]}>
                     <option>Deferred</option>
                     <option>Include</option>
                     <option>Exclude</option>
                     <option>Discuss</option>
                   </select>
-                ) : (
-                  <input required name="value" defaultValue={d.answers[c.id]} />
-                )}
-              </label>
-              <button className="border">Record answer</button>
+                </label>
+              ) : (
+                <DecisionField
+                  card={c}
+                  value={d.answers[c.id]}
+                  currency={d.currency}
+                />
+              )}
+              <button className="border" disabled={busy}>
+                Record answer
+              </button>
             </form>
           </details>
         ))}
@@ -218,10 +281,14 @@ export function Editor({ p, write, busy }: Props) {
             </h2>
             <div>
               <button
-                disabled={!prev || busy}
+                disabled={!prev || prev.rev !== p.rev || busy}
                 aria-label="Undo edit"
                 onClick={async () => {
-                  if (prev && (await write("edit", { draft: prev })))
+                  if (
+                    prev &&
+                    prev.rev === p.rev &&
+                    (await write("edit", { draft: prev.draft }))
+                  )
                     undo(undefined);
                 }}
               >
@@ -360,7 +427,9 @@ export function Editor({ p, write, busy }: Props) {
               </p>
             ))}
         </section>
-        <aside className="decisions" aria-label="Project decisions">{qs}</aside>
+        <aside className="decisions" aria-label="Project decisions">
+          {qs}
+        </aside>
       </div>
       {tab === "Questions" && (
         <div className="midModal">

@@ -334,7 +334,7 @@ class DeltaReviewCreateRequest(Base):
     change_ids: list[str] = Field(min_length=1, max_length=10)
     days: int = Field(default=7, ge=1, le=90)
     prices_minor: dict[str, Money] = {}
-    effort_days: dict[str, float] = {}
+    effort_days: dict[str, Annotated[float, Field(ge=0, le=10000)]] = {}
 
 
 class BudgetOptimizeRequest(Base):

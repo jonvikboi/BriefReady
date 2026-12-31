@@ -282,3 +282,13 @@ Stateless deterministic calculation of dependency graph, estimate totals, budget
 | `GET` | `/api/v1/projects/{pid}/dashboard` | Viewer+ | Authoritative dashboard summary + polling fallback (`?since_rev=<int>`) |
 | `GET` | `/api/v1/projects/{pid}/events` | Viewer+ | Authenticated SSE stream (`Last-Event-ID` / `?since_rev=` reconnection catch-up; `?once=true` for single snapshot) |
 | `GET` | `/api/v1/projects/{pid}/activity` | Viewer+ | Normalized activity audit log (`?limit=50`) |
+
+## Client review and pricing behaviour
+
+The guest calculation response contains `answers`, `state` and `rows`. Replace local answers with the returned active answers when a parent decision changes. A hidden follow-up must be answered again if it becomes relevant.
+
+The project preview validates responses against the server's selected cards and current revision. It never writes a decision. Live swipe and button decisions use the same answer endpoint. A submitted review and a version acknowledgement remain separate actions.
+
+Client versions include only `number`, `title`, `date`, `status`, `approvals`, `rows` and `diff`. Only versions associated with the current link appear. Source records, earlier evidence and internal metadata are private. Review wording and shared document rows may still contain quoted text, so inspect them before sharing.
+
+In the budget breakdown, `within_budget` is null when pricing is incomplete unless the known subtotal already exceeds the budget. Delta review effort accepts 0 to 10,000 person-days per proposed change.

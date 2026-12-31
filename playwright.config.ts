@@ -20,7 +20,10 @@ export default defineConfig({
     {
       command:
         "node node_modules/next/dist/bin/next start apps/web -p 3200 -H 127.0.0.1",
-      env: { BR_DIST: ".e2e-next", API_ORIGIN: "http://127.0.0.1:8200" },
+      env: {
+        BR_DIST: process.env.BR_DIST || ".e2e-next",
+        API_ORIGIN: "http://127.0.0.1:8200",
+      },
       url: "http://127.0.0.1:3200",
       reuseExistingServer: true,
     },

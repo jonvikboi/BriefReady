@@ -2706,7 +2706,9 @@
           },
           "effort_days": {
             "additionalProperties": {
-              "type": "number"
+              "type": "number",
+              "maximum": 10000.0,
+              "minimum": 0.0
             },
             "propertyNames": {
               "maxLength": 16000

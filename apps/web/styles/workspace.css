@@ -451,3 +451,10 @@ summary {
     margin: 18mm;
   }
 }
+
+.toolPanel { max-width: 800px; margin: auto; overflow-wrap: anywhere; }
+.toolForm { display: grid; gap: 16px; margin: 20px 0; padding: 0; border: 0; min-width: 0; }
+.toolForm > button { justify-self: start; }
+.toolRow { border-top: 1px solid var(--rule); padding: 16px 0; }
+.toolRow > *, .toolRow .inline > select { min-width: 0; max-width: 100%; }
+.toolRow .inline > select { width: auto; }

@@ -145,6 +145,10 @@ def compute_budget_breakdown(
         else None
     )
     estimate_complete = revised is not None and len(state["unknown"]) == 0
+    if not estimate_complete and within_budget:
+        # A partial sum can prove an overrun, but cannot prove affordability.
+        within_budget = None
+        budget_diff = None
     price_agreement_required = bool(
         overrun > 0
         or (revised is not None and draft.agreed != revised)

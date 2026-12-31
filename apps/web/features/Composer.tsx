@@ -321,6 +321,9 @@ export default function Composer({
       )}
       <footer className="wrap row">
         <small>BriefReady by 141 coders</small>
+        <Link className="btn link" href="/swipe">
+          Try a swipe review <ArrowRight />
+        </Link>
         <small className="inline">
           <ShieldCheck />
           {signed ? "Signed in" : "No account needed to try"}

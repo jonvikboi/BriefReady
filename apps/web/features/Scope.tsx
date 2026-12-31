@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Download, Printer, CheckCircle2 } from "lucide-react";
-import { Props, Project, checklist, questions, date } from "../lib/api";
+import { Props, Project, checklist, questions, date, money } from "../lib/api";
+import { QRCodeSVG } from "qrcode.react";
 import { CopyButton } from "../components/Common";
 import { Budget } from "./Editor";
 type Participant = Props & { client?: boolean; anchor?: string };
@@ -194,6 +195,7 @@ export function Versions({ p, write, busy, client }: Participant) {
 }
 export function Document({ p, write, busy }: Props) {
   const d = p.draft,
+    list = checklist(d, p.status === "Confirmed"),
     heading =
       p.status && p.status !== "Draft"
         ? "Version " + p.versions.at(-1)?.number + " · " + p.status
@@ -202,7 +204,7 @@ export function Document({ p, write, busy }: Props) {
       "# " + d.title,
       heading,
       "## Checklist",
-      checklist(d),
+      list,
       "## Terms",
       terms(p.rows),
       ...p.state.conflicts.map((x) => "Conflict · " + x),
@@ -215,9 +217,7 @@ export function Document({ p, write, busy }: Props) {
         <small>{heading}</small>
         <h1>{d.title}</h1>
         <h2>Checklist</h2>
-        <div className="text">
-          {checklist(d) || "No confirmed deliverables yet."}
-        </div>
+        <div className="text">{list || "No confirmed deliverables yet."}</div>
         <h2>Terms</h2>
         <div className="text">{terms(p.rows)}</div>
         <Budget p={p} />
@@ -226,7 +226,7 @@ export function Document({ p, write, busy }: Props) {
       </article>
       <aside>
         <CopyButton label="Copy brief" value={body} />
-        <CopyButton label="Copy checklist" value={checklist(d)} />
+        <CopyButton label="Copy checklist" value={list} />
         <CopyButton label="Copy questions" value={questions(p)} />
         <a
           className="btn"
@@ -240,7 +240,7 @@ export function Document({ p, write, busy }: Props) {
           <Printer />
           Print / PDF
         </button>
-        {p.id && (
+        {p.id && p.role !== "viewer" && (
           <>
             <p>
               Sending a version shares the terms shown here with your current
@@ -262,6 +262,7 @@ export function Document({ p, write, busy }: Props) {
 }
 export function History(props: Props) {
   const { p, write, busy } = props;
+  const [invite, share] = useState<{ link: string; expires: number }>();
   return (
     <div className="split historyLayout">
       <section>
@@ -287,10 +288,33 @@ export function History(props: Props) {
             <button className="primary">Compare changes</button>
           </form>
         )}
+        {invite && p.review?.expires === invite.expires && (
+          <div className="paper toolForm">
+            <h2>Private change review</h2>
+            <QRCodeSVG
+              value={invite.link}
+              size={160}
+              title="Change review QR code"
+            />
+            <label>
+              Change review link
+              <input
+                readOnly
+                value={invite.link}
+                onFocus={(e) => e.target.select()}
+              />
+            </label>
+            <CopyButton label="Copy change link" value={invite.link} />
+            <small>
+              Save the link now. Anyone with it can respond. Revoke it in
+              Review.
+            </small>
+          </div>
+        )}
         {p.changes.map((c) => (
           <article className="paper" key={c.id}>
             <h2>
-              {c.kind} · Version {c.baseline}
+              {c.classification || c.kind} · Version {c.baseline}
             </h2>
             <p>Earlier · {c.prior || "No match"}</p>
             <p>Proposed · {c.text}</p>
@@ -304,10 +328,94 @@ export function History(props: Props) {
                 Add as proposal
               </button>
             )}
+            <details>
+              <summary>Review this change only</summary>
+              <p>
+                The client will see the change question below, project title,
+                budget and estimate. Check for sensitive wording before sharing.
+              </p>
+              <blockquote>
+                {p.draft.cards.find((card) => card.id === c.card_id)
+                  ?.question ||
+                  "Scope change (" +
+                    (c.classification || c.kind) +
+                    "): " +
+                    c.text.slice(0, 500)}
+              </blockquote>
+              {c.text.length > 500 && (
+                <p>
+                  Only the first 500 characters appear in the question. Check
+                  that the meaning is complete.
+                </p>
+              )}
+              <form
+                className="toolForm"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const form = new FormData(e.currentTarget);
+                  if (
+                    p.review &&
+                    !confirm(
+                      "Replace the active review link? Its holders will lose access.",
+                    )
+                  )
+                    return;
+                  const project = await write("reviews/delta", {
+                    change_ids: [c.id],
+                    days: Number(form.get("days")),
+                    prices_minor: {
+                      [c.id]: Math.round(Number(form.get("price")) * 100),
+                    },
+                    effort_days: { [c.id]: Number(form.get("effort")) },
+                  });
+                  if (project?.token && project.review)
+                    share({
+                      link: location.origin + "/review#" + project.token,
+                      expires: project.review.expires,
+                    });
+                }}
+              >
+                <label>
+                  Additional cost ({p.draft.currency})
+                  <input
+                    name="price"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    required
+                  />
+                </label>
+                <label>
+                  Additional person-days
+                  <input
+                    name="effort"
+                    type="number"
+                    min="0"
+                    max="10000"
+                    step="0.01"
+                    required
+                  />
+                </label>
+                <label>
+                  Link duration in days
+                  <input
+                    name="days"
+                    type="number"
+                    min="1"
+                    max="90"
+                    defaultValue="7"
+                    required
+                  />
+                </label>
+                <button className="primary" disabled={busy}>
+                  Create change review
+                </button>
+              </form>
+            </details>
           </article>
         ))}
       </section>
-      <aside>
+      <aside tabIndex={0} aria-label="Project activity">
         <h2>Activity</h2>
         {p.history
           .slice()
@@ -323,9 +431,13 @@ export function History(props: Props) {
               </p>
               <small>
                 Estimate ·{" "}
-                {h.estimate == null
-                  ? "Unpriced"
-                  : h.currency + " " + h.estimate / 100}
+                {money(
+                  {
+                    ...p.draft,
+                    currency: h.currency as Project["draft"]["currency"],
+                  },
+                  h.estimate,
+                )}
               </small>
             </div>
           ))}

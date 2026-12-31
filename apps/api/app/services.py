@@ -21,7 +21,7 @@ SCOPE_CLASSIFICATION_MAP = {
 
 
 def new(d, owner):
-    calculate(d)
+    prune_answers(d)
     return dict(
         id=uid(),
         owner=owner,
@@ -65,7 +65,8 @@ def view(p, public=False):
                 if t["link"] == r["link"] and not t.get("internal_only", False)
             ],
             versions=[
-                {k: x for k, x in v.items() if k not in ("link", "sources")}
+                # Nested requirement records also contain private evidence and edit history.
+                {k: v[k] for k in ("number", "title", "date", "status", "approvals", "rows", "diff")}
                 for v in vs
                 if v["link"] == r["link"]
             ],
@@ -88,6 +89,11 @@ def view(p, public=False):
 def invalidate(p):
     if p["versions"] and p["versions"][-1]["status"] == "Awaiting approvals":
         p["versions"][-1]["status"] = "Superseded"
+
+
+def prune_answers(d):
+    active = set(calculate(d)["active"])
+    d.answers = {k: v for k, v in d.answers.items() if k in active}
 
 
 def update(p, d):
@@ -114,8 +120,7 @@ def update(p, d):
             d.answers.pop(c.id, None)
         if c.id in d.answers:
             validate(c, d.answers[c.id])
-    state = calculate(d)
-    d.answers = {k: v for k, v in d.answers.items() if k in state["active"]}
+    prune_answers(d)
     r = p["review"]
     if (
         r
@@ -125,12 +130,22 @@ def update(p, d):
         and d.cards == old.cards
     ):
         deny("Review in progress. Wait for submission or revoke the link.")
-    if r and (
+    # The invitation includes a carried estimate from decisions outside the review.
+    # Changes to that subtotal also invalidate the price the client saw.
+    def carried(draft):
+        copy = draft.model_copy(deep=True)
+        for k in r["ids"]:
+            copy.answers.pop(k, None)
+        state = calculate(copy)
+        return (state["total"], state["unknown"])
+
+    if r and not r["stale"] and (
         any(c.id in r["ids"] and c not in d.cards for c in old.cards)
         or any(
             getattr(d, k) != getattr(old, k)
             for k in ("base", "currency", "budget", "agreed")
         )
+        or (not r["submitted"] and carried(old) != carried(d))
     ):
         # Keep yesterday's snapshot intact and show only changes to previously shared terms.
         old_terms = Draft(**r["draft"])
@@ -165,12 +180,16 @@ def update(p, d):
 def select(d, ids):
     if not 1 <= len(set(ids)) <= 10:
         deny("Choose one to ten questions.", 422)
+    d = d.model_copy(deep=True)
     cards = [c for c in d.cards if c.id in ids]
     if len(cards) != len(set(ids)):
         deny("Question unavailable.", 422)
     for c in cards:
-        if c.kind in ("checkbox", "radio") and not c.options:
-            deny("Add response options.", 422)
+        if c.kind in ("checkbox", "radio") and (
+            not c.options or len(set(c.options)) != len(c.options)
+            or any(not option.strip() or " | " in option or option in ("Discuss", "Deferred") for option in c.options)
+        ):
+            deny("Use distinct, nonempty choices without the separator, Discuss or Deferred.", 422)
         c.item = ""
     d.answers = {k: v for k, v in d.answers.items() if k not in ids}
     carry = calculate(d)
@@ -213,8 +232,7 @@ def respond(s, a):
     c = next(c for c in s.cards if c.id == a.id)
     validate(c, a.value)
     s.answers[a.id] = a.value
-    active = calculate(s)["active"]
-    s.answers = {k: v for k, v in s.answers.items() if k in active}
+    prune_answers(s)
 
 
 def _classify_scope_request(baseline: dict, text: str) -> tuple[str, str, str]:
@@ -346,9 +364,10 @@ def create_review_session(
             for k in r["ids"]:
                 d.answers.pop(k, None)
     invalidate(p)
-    snap = select(d.model_copy(deep=True), card_ids)
+    snap = select(d, card_ids)
     for k in card_ids:
         d.answers.pop(k, None)
+    prune_answers(d)
     token = secret()
     expires = int(time.time()) + expires_seconds
     db("insert into links(id, project, expires) values(?,?,?)", digest(token), p["id"], expires)
@@ -399,12 +418,16 @@ def create_delta_review_for_changes(
             classification = ch.get("classification") or SCOPE_CLASSIFICATION_MAP.get(
                 ch.get("kind", "Unclear"), "Clarification required"
             )
+            # Keep the original exclusion linked privately so an Include cannot
+            # approve contradictory terms. The public snapshot strips item IDs.
+            excluded = next((
+                i.id for i in d.items if i.classification == "Excluded"
+                and i.evidence and i.evidence.quote == ch.get("prior")
+            ), "") if classification == "Previously excluded" else ""
             card = Card(
+                item=excluded,
                 question=f"Scope change ({classification}): {ch['text'][:500]}",
-                reason=(
-                    f"Compared against Version {ch['baseline']}. "
-                    + (f"Earlier term: {ch['prior']}" if ch.get("prior") else "New scope addition.")
-                ),
+                reason=f"Compared against Version {ch['baseline']}. This decision does not change the approved version.",
                 group="Scope change",
                 kind="binary",
                 price=prices_minor.get(cid),
@@ -461,13 +484,18 @@ def export_brief(p: dict) -> dict:
             and d.answers.get(c.id) == "Include"
             and not any(i.id == c.item and i.classification == "Excluded" for i in d.items)
         ):
-            checklist_lines.append(f"- [ ] {c.question} (pending joint approval)")
+            suffix = "" if heading.endswith("· Confirmed") else " (pending joint approval)"
+            checklist_lines.append(f"- [ ] {c.question}{suffix}")
 
+    terms = lines(d)
+    financial = "\n".join(f"- {k}: {terms[k]}" for k in ("Budget", "Base", "Estimate", "Amount for agreement"))
     md_parts = [
         f"# {d.title}",
         heading,
         f"Client: {d.client or 'To be confirmed'}",
         f"## Objective\n{d.overview or 'To be confirmed'}",
+        "## Pricing\n" + financial,
+        "## Conflicts\n" + ("\n".join(state["conflicts"]) or "None recorded."),
         "## Deliverables Checklist\n" + ("\n".join(checklist_lines) or "No confirmed deliverables yet."),
         "## Exclusions\n"
         + ("\n".join(f"- {i.title}" for i in exclusions) or "None recorded."),
@@ -579,6 +607,7 @@ def mutate(db, p, op, a, public=False):
         for k in r["ids"]:
             d.answers.pop(k, None)
         d.answers.update(s.answers)
+        prune_answers(d)
         r["draft"] = s.model_dump()
         p["draft"] = d.model_dump()
         invalidate(p)
@@ -658,6 +687,8 @@ def mutate(db, p, op, a, public=False):
         ):
             deny("This version is no longer open.")
         v = vs[-1]
+        if actor in v["approvals"]:
+            deny("This party has already acknowledged the version.", 409)
         v["approvals"][actor] = now()
         if len(v["approvals"]) == 2:
             v["status"] = "Confirmed"
