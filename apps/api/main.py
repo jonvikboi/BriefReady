@@ -11,15 +11,20 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from .app.budget import build_dashboard_summary
+from .app.collaboration import list_discussions
+from .app.deps import current_user_email, extract_bearer, verify_guest_session, verify_review_link
 from .app.domain import analyse, calculate, lines
 from .app.provider import enhance
+from .app.realtime import broker
+from .app.routes_extended import router as extended_router
 from .app.schemas import Action, Analysis, Auth, Draft, Link
 from .app.services import mutate, new, respond, select, view
 from .app.storage import (
-    account,
     auth,
     deny,
     digest,
+    list_accessible_project_ids,
     load,
     remote,
     save,
@@ -27,22 +32,24 @@ from .app.storage import (
     transaction,
 )
 
-app = FastAPI(title="BriefReady", version="1.0")
+app = FastAPI(title="BriefReady", version="1.1")
 api = APIRouter(prefix="/api/v1")
-origins = os.getenv("APP_ORIGIN", "http://localhost:3000,http://127.0.0.1:3000").split(
-    ","
-)
+origins = [
+    o.strip()
+    for o in os.getenv("APP_ORIGIN", "http://localhost:3000,http://127.0.0.1:3000").split(",")
+    if o.strip()
+]
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "DELETE"],
-    allow_headers=["Content-Type", "Authorization"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization", "Idempotency-Key", "Last-Event-ID"],
 )
 hits = collections.defaultdict(list)
 
 
-def error(status, msg):
+def error(status, msg, headers=None):
     return JSONResponse(
         dict(
             code=str(status),
@@ -51,36 +58,51 @@ def error(status, msg):
             retryable=status in [409, 429, 500, 503],
         ),
         status,
+        headers=headers,
     )
 
 
 @app.middleware("http")
 async def guard(req: Request, call_next):
-    if req.method in ("POST", "DELETE"):
+    if req.method in ("POST", "PUT", "PATCH", "DELETE"):
         if req.headers.get("origin") and req.headers["origin"] not in origins:
             return error(403, "Invalid origin.")
-        if not req.headers.get("content-type", "").startswith("application/json"):
-            return error(415, "JSON required.")
+        raw_body = await req.body()
         if (
             int(req.headers.get("content-length", 0)) > 1500000
-            or len(await req.body()) > 1500000
+            or len(raw_body) > 1500000
         ):
             return error(413, "Request too large.")
+        requires_json = req.method in ("POST", "PUT", "PATCH") or len(raw_body) > 0
+        if requires_json and not req.headers.get("content-type", "").startswith(
+            "application/json"
+        ):
+            return error(415, "JSON required.")
         path = req.url.path
-        group = (
-            "analysis"
-            if path.endswith("/analyze")
-            else "auth"
-            if "/auth/" in path
-            else "write"
-        )
+        if path.endswith("/analyze"):
+            group, limit = "analysis", 20
+        elif "/auth/" in path:
+            group, limit = "auth", 20
+        elif path.endswith("/public/reviews/exchange"):
+            group, limit = "public_exchange", 20
+        elif "/public/reviews" in path:
+            group, limit = "public_write", 120
+        else:
+            group, limit = "write", 200
         key = (req.client.host if req.client else "", group)
-        hits[key] = [t for t in hits[key] if t > time.time() - 60]
-        if len(hits[key]) >= (20 if group != "write" else 200):
-            return error(429, "Too many requests. Retry in a minute.")
-        hits[key].append(time.time())
+        now_ts = time.time()
+        hits[key] = [t for t in hits[key] if t > now_ts - 60]
+        if len(hits[key]) >= limit:
+            return error(
+                429,
+                "Too many requests. Retry in a minute.",
+                headers={"Retry-After": "60"},
+            )
+        hits[key].append(now_ts)
     response = await call_next(req)
-    response.headers["Cache-Control"] = "private, no-store"
+    response.headers.setdefault("Cache-Control", "private, no-store")
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
     return response
 
 
@@ -109,6 +131,8 @@ def health():
     return {
         "ok": True,
         "analysis": "configured" if os.getenv("GROQ_API_KEY") else "limited",
+        "storage": "postgresql" if os.getenv("DATABASE_URL") else "sqlite",
+        "auth": "supabase" if remote() else "local",
     }
 
 
@@ -125,26 +149,45 @@ def compute(d: Draft):
 
 
 def user(db, req):
-    return account(db, req.cookies.get("br", ""))
+    return current_user_email(db, req)
+
+
+AUTH_ALIASES = {
+    "signup": "register",
+    "signin": "login",
+    "signout": "logout",
+    "password-reset-request": "recover",
+    "password-reset": "reset",
+}
 
 
 @api.post("/auth/{op}")
 def authenticate(op: str, a: Auth, req: Request, response: Response):
+    canonical_op = AUTH_ALIASES.get(op, op)
     with transaction() as db:
-        if op == "logout":
-            db("delete from sessions where id=?", digest(req.cookies.get("br", "")))
+        if canonical_op == "logout":
+            tok = req.cookies.get("br", "") or extract_bearer(req)
+            if tok:
+                db("delete from sessions where id=?", digest(tok))
             response.delete_cookie("br")
             return {}
-        if op == "recover" and remote():
+        if canonical_op == "recover" and remote():
+            supa_key = (
+                os.getenv("SUPABASE_SERVER_SECRET")
+                or os.getenv("SUPABASE_SERVICE_ROLE_KEY")
+                or os.getenv("SUPABASE_ANON_KEY")
+                or ""
+            )
             httpx.post(
-                os.environ["SUPABASE_URL"] + "/auth/v1/recover",
-                headers={"apikey": os.environ["SUPABASE_SERVER_SECRET"]},
+                os.environ["SUPABASE_URL"].rstrip("/") + "/auth/v1/recover",
+                headers={"apikey": supa_key},
                 json={"email": a.email},
+                timeout=10.0,
             )
             return {}
-        if op not in ("login", "register", "reset"):
+        if canonical_op not in ("login", "register", "reset"):
             deny()
-        token, data = auth(db, op, a)
+        token, data = auth(db, canonical_op, a)
         response.set_cookie(
             "br",
             token,
@@ -153,7 +196,7 @@ def authenticate(op: str, a: Auth, req: Request, response: Response):
             samesite="lax",
             secure=origins[0].startswith("https"),
         )
-        return data
+        return {**data, "access_token": token}
 
 
 @api.get("/me")
@@ -168,13 +211,8 @@ def me(req: Request):
 @api.get("/projects")
 def projects(req: Request):
     with transaction() as db:
-        owner = user(db, req)
-        return [
-            view(load(db, k))
-            for (k,) in db(
-                "select id from projects where owner=? order by updated desc", owner
-            ).fetchall()
-        ]
+        actor = user(db, req)
+        return [view(load(db, k)) for k in list_accessible_project_ids(db, actor)]
 
 
 @api.post("/projects")
@@ -191,46 +229,56 @@ def create(a: Action, req: Request):
         return view(p)
 
 
-@api.get("/projects/{pid}")
-@api.get("/projects/{pid}/{resource}")
-def project(pid: str, req: Request, resource: str = ""):
-    with transaction() as db:
-        return view(load(db, pid, user(db, req)))
-
-
 @api.delete("/projects/{pid}")
 def delete(pid: str, req: Request, a: Action):
     with transaction() as db:
-        p = load(db, pid, user(db, req))
+        p = load(db, pid, user(db, req), required_roles=("owner",))
         if p["rev"] != a.rev:
             deny("Reload before deleting.", 409)
         db("delete from projects where id=?", pid)
         return {}
 
 
+# Register extended explicit routes BEFORE wildcard /{pid}/{resource} and /{pid}/{op}
+api.include_router(extended_router)
+
+
+@api.get("/projects/{pid}")
+@api.get("/projects/{pid}/{resource}")
+def project(pid: str, req: Request, resource: str = ""):
+    with transaction() as db:
+        return view(load(db, pid, user(db, req), required_roles=("owner", "editor", "viewer")))
+
+
 def write(db, p, op, a, public=False):
     if a.key in p["keys"]:
-        return view(p, public)
+        return view(p, public), None, None
     if a.rev != p["rev"]:
-        return JSONResponse(
-            dict(
-                code="409",
-                message="New activity. Review current terms before retrying.",
-                current=view(p, public),
-                retryable=True,
-                fields={},
+        return (
+            JSONResponse(
+                dict(
+                    code="409",
+                    message="New activity. Review current terms before retrying.",
+                    current=view(p, public),
+                    retryable=True,
+                    fields={},
+                ),
+                409,
             ),
-            409,
+            None,
+            None,
         )
     result = mutate(db, p, op, a, public)
     save(db, p)
-    return {**view(p, public), **result}
+    open_disc = list_discussions(db, p["id"], status="open")
+    return {**view(p, public), **result}, dict(p), open_disc
 
 
 @api.post("/projects/{pid}/{op}")
 def change(pid: str, op: str, a: Action, req: Request):
     with transaction() as db:
-        p = load(db, pid, user(db, req))
+        roles = ("owner",) if op == "archive" else ("owner", "editor")
+        p = load(db, pid, user(db, req), required_roles=roles)
         if op == "preview":
             s = select(Draft(**p["draft"]), a.ids)
             if a.draft:
@@ -243,17 +291,15 @@ def change(pid: str, op: str, a: Action, req: Request):
                             ),
                         )
             return dict(draft=s, state=calculate(s))
-        return write(db, p, "message" if op == "discussions" else op, a)
+        out, snap, open_disc = write(db, p, "message" if op == "discussions" else op, a)
+    if snap is not None:
+        summary = build_dashboard_summary(snap, open_discussions=open_disc)
+        broker.publish(snap["id"], f"developer_{op}", snap["rev"], summary)
+    return out
 
 
 def access(db, key):
-    row = db("select project,expires from links where id=?", key).fetchone()
-    if not row or row[1] <= time.time():
-        deny("This link has expired or was revoked. Request a fresh link.", 410)
-    p = load(db, row[0])
-    if not p["review"] or p["review"]["link"] != key:
-        deny("Link revoked.", 410)
-    return p
+    return verify_review_link(db, key)
 
 
 @api.post("/public/reviews/exchange")
@@ -262,18 +308,12 @@ def exchange(a: Link):
         key = digest(a.token)
         p = access(db, key)
         session = secret()
-        db("insert into guests values(?,?)", digest(session), key)
+        db("insert into guests(id, link) values(?,?)", digest(session), key)
         return {**view(p, True), "session": session}
 
 
 def guest(db, req):
-    row = db(
-        "select link from guests where id=?",
-        digest(req.headers.get("authorization", "").removeprefix("Bearer ")),
-    ).fetchone()
-    if not row:
-        deny("Review unavailable. Reopen your private invitation.", 410)
-    return access(db, row[0])
+    return verify_guest_session(db, req)
 
 
 @api.get("/public/reviews")
@@ -285,7 +325,11 @@ def read_review(req: Request):
 @api.post("/public/reviews/{op}")
 def answer(req: Request, op: str, a: Action):
     with transaction() as db:
-        return write(db, guest(db, req), op, a, True)
+        out, snap, open_disc = write(db, guest(db, req), op, a, True)
+    if snap is not None:
+        summary = build_dashboard_summary(snap, open_discussions=open_disc)
+        broker.publish(snap["id"], f"client_{op}", snap["rev"], summary)
+    return out
 
 
 app.include_router(api)
