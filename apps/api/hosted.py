@@ -21,7 +21,7 @@ def allowed_origins():
 
 
 os.environ["APP_ORIGIN"] = allowed_origins()
-from apps.api.main import app, error
+from app.server import app, error
 
 configured = all(os.getenv(k, "").strip() for k in (
     "DATABASE_URL", "SUPABASE_URL", "SUPABASE_SERVER_SECRET"
