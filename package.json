@@ -2,6 +2,7 @@
   "name": "briefready",
   "private": true,
   "scripts": {
+    "local": "node scripts/local.mjs",
     "dev": "next dev apps/web --webpack",
     "build": "next build apps/web --webpack",
     "start": "next start apps/web",

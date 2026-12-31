@@ -240,7 +240,7 @@ export function Document({ p, write, busy }: Props) {
           <Printer />
           Print / PDF
         </button>
-        {p.id && (
+        {p.id && p.role !== "viewer" && (
           <>
             <p>
               Sending a version shares the terms shown here with your current

@@ -24,6 +24,7 @@ from .app.storage import (
     auth,
     deny,
     digest,
+    get_project_role,
     list_accessible_project_ids,
     load,
     remote,
@@ -208,11 +209,16 @@ def me(req: Request):
             return dict(email="", remote=remote())
 
 
+def workspace_view(db, pid, actor):
+    p = load(db, pid, actor)
+    return {**view(p), "role": get_project_role(db, pid, actor, p["owner"])}
+
+
 @api.get("/projects")
 def projects(req: Request):
     with transaction() as db:
         actor = user(db, req)
-        return [view(load(db, k)) for k in list_accessible_project_ids(db, actor)]
+        return [workspace_view(db, k, actor) for k in list_accessible_project_ids(db, actor)]
 
 
 @api.post("/projects")
@@ -224,9 +230,9 @@ def create(a: Action, req: Request):
         p = new(a.draft, owner)
         p["id"] = digest(owner + ":" + a.key)[:32]
         if db("select id from projects where id=?", p["id"]).fetchone():
-            return view(load(db, p["id"], owner))
+            return workspace_view(db, p["id"], owner)
         save(db, p)
-        return view(p)
+        return {**view(p), "role": "owner"}
 
 
 @api.delete("/projects/{pid}")
@@ -247,7 +253,7 @@ api.include_router(extended_router)
 @api.get("/projects/{pid}/{resource}")
 def project(pid: str, req: Request, resource: str = ""):
     with transaction() as db:
-        return view(load(db, pid, user(db, req), required_roles=("owner", "editor", "viewer")))
+        return workspace_view(db, pid, user(db, req))
 
 
 def write(db, p, op, a, public=False):

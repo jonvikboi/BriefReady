@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { api, date, Project, uid } from "../lib/api";
 import { Brand, CopyButton } from "../components/Common";
+import { Profile } from "./ProjectTools";
 export function Account({
   mode = "login",
   remote,
@@ -147,7 +148,7 @@ export function Dashboard({
         p.archived === (filter === "Archived") &&
         (page !== "reviews" || p.review) &&
         (page !== "discussions" || p.threads.length) &&
-        (filter !== "Waiting" || p.review?.submitted),
+        (filter !== "Waiting" || (p.review && !p.review.submitted)),
     )
     .sort(
       (a, b) => Number(!!b.review?.submitted) - Number(!!a.review?.submitted),
@@ -221,6 +222,7 @@ export function Dashboard({
                 <Settings aria-hidden /> Account
               </h2>
               <p>Signed in as {email}</p>
+              <Profile />
               <Link className="btn border" href="/reset">
                 Reset password
               </Link>
@@ -287,7 +289,13 @@ export function Dashboard({
                         "/projects/" +
                         p.id +
                         "/" +
-                        (page === "discussions" ? "discussions" : "analysis")
+                        (p.role === "viewer"
+                          ? "brief"
+                          : page === "discussions"
+                            ? "discussions"
+                            : page === "reviews"
+                              ? "review"
+                              : "analysis")
                       }
                     >
                       <h2>
@@ -304,7 +312,11 @@ export function Dashboard({
                         "/projects/" +
                         p.id +
                         "/" +
-                        (p.review ? "review" : "analysis")
+                        (p.role === "viewer"
+                          ? "brief"
+                          : p.review
+                            ? "review"
+                            : "analysis")
                       }
                     >
                       {p.status === "Confirmed"
@@ -316,24 +328,28 @@ export function Dashboard({
                             : p.state.pending.length + " open decisions"}
                       <ArrowRight />
                     </Link>
-                    <div>
-                      <button
-                        aria-label={p.archived ? "Restore" : "Archive"}
-                        onClick={() => change(p, "/archive")}
-                      >
-                        <Archive />
-                      </button>
-                      <button
-                        aria-label="Delete project"
-                        onClick={() =>
-                          confirm(
-                            "Delete this project and its history permanently?",
-                          ) && change(p, "")
-                        }
-                      >
-                        <Trash2 />
-                      </button>
-                    </div>
+                    {p.role === "owner" ? (
+                      <div>
+                        <button
+                          aria-label={p.archived ? "Restore" : "Archive"}
+                          onClick={() => change(p, "/archive")}
+                        >
+                          <Archive />
+                        </button>
+                        <button
+                          aria-label="Delete project"
+                          onClick={() =>
+                            confirm(
+                              "Delete this project and its history permanently?",
+                            ) && change(p, "")
+                          }
+                        >
+                          <Trash2 />
+                        </button>
+                      </div>
+                    ) : (
+                      <small>{p.role}</small>
+                    )}
                   </div>
                 ))}
               </>

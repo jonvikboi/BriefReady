@@ -13,6 +13,8 @@ import {
   MessagesSquare,
   FileText,
   History as HistoryIcon,
+  Users,
+  Calculator,
 } from "lucide-react";
 import { watch } from "../lib/realtime";
 import { api, Draft, Project, Write, uid, checklist } from "../lib/api";
@@ -22,8 +24,11 @@ import { Account, Dashboard } from "./Account";
 import { Editor } from "./Editor";
 import { Builder, Portal } from "./Review";
 import { Discussion, Document, History } from "./Scope";
+import { Team, Planner } from "./ProjectTools";
 
 const tabIcons: Record<string, typeof FileText> = {
+  team: Users,
+  planner: Calculator,
   analysis: ScanText,
   review: ClipboardCheck,
   discussions: MessagesSquare,
@@ -50,7 +55,9 @@ export default function Workspace() {
     id = p?.id;
   const receive = (r: Project) => {
     version.current = r.rev;
-    set(r);
+    set((previous) =>
+      previous?.id === r.id && !r.role ? { ...r, role: previous?.role } : r,
+    );
   };
   useEffect(() => {
     let cancelled = false;
@@ -122,7 +129,10 @@ export default function Workspace() {
             client ? "/public/reviews" : "/projects/" + id,
           );
           if (cancelled) return;
-          if (!lock.current && r.rev > version.current) {
+          if (
+            !lock.current &&
+            (r.rev > version.current || r.role !== p?.role)
+          ) {
             receive(r);
             note("Updated just now");
           }
@@ -161,7 +171,7 @@ export default function Workspace() {
       stop?.();
       clearTimeout(timer);
     };
-  }, [client, id]);
+  }, [client, id, p?.role]);
   async function run<T>(fn: () => Promise<T>): Promise<T | undefined> {
     if (lock.current) return;
     lock.current = true;
@@ -232,6 +242,9 @@ export default function Workspace() {
     if (id) history.replaceState(null, "", "/projects/" + id + "/" + name);
     window.scrollTo(0, 0);
   }
+  const viewer = p?.role === "viewer";
+  const activeTab =
+    viewer && !["team", "planner"].includes(tab) ? "brief" : tab;
   const props = { p: p!, write, busy };
   const auth = (
     <Account
@@ -308,7 +321,9 @@ export default function Workspace() {
               </div>
               <div className="inline">
                 <CopyButton label="Copy checklist" value={checklist(p.draft)} />
-                {id ? (
+                {viewer ? (
+                  <small>View only</small>
+                ) : id ? (
                   <button className="primary" onClick={() => jump("review")}>
                     Ask the client
                     <ArrowRight />
@@ -333,21 +348,25 @@ export default function Workspace() {
               <h1>{p.draft.title}</h1>
               <nav className="inline">
                 {Object.entries(
-                  id
-                    ? {
-                        analysis: "Analysis",
-                        review: "Review",
-                        discussions: "Discussion",
-                        brief: "Brief",
-                        versions: "History",
-                      }
-                    : { analysis: "Analysis", brief: "Brief" },
+                  viewer
+                    ? { brief: "Brief", planner: "Budget", team: "Team" }
+                    : id
+                      ? {
+                          analysis: "Analysis",
+                          review: "Review",
+                          discussions: "Discussion",
+                          brief: "Brief",
+                          versions: "History",
+                          planner: "Budget",
+                          team: "Team",
+                        }
+                      : { analysis: "Analysis", brief: "Brief" },
                 ).map(([k, v]) => {
                   const Icon = tabIcons[k];
                   return (
                     <button
                       key={k}
-                      aria-pressed={tab === k}
+                      aria-pressed={activeTab === k}
                       onClick={() => jump(k)}
                     >
                       <Icon aria-hidden />
@@ -358,11 +377,15 @@ export default function Workspace() {
               </nav>
             </div>
           </div>
-          <main className="work" data-panel={tab}>
-            {tab === "review" ? (
-              <Builder {...props} />
-            ) : tab === "brief" ? (
+          <main className="work" data-panel={activeTab}>
+            {id && activeTab === "team" ? (
+              <Team p={p} />
+            ) : id && activeTab === "planner" ? (
+              <Planner key={p.rev} p={p} />
+            ) : activeTab === "brief" ? (
               <Document {...props} />
+            ) : tab === "review" ? (
+              <Builder {...props} />
             ) : tab === "versions" ? (
               <History {...props} />
             ) : tab === "discussions" ? (

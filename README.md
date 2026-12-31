@@ -28,7 +28,7 @@ python -m venv .venv
 Copy-Item .env.example .env
 ```
 
-Start the FastAPI backend in one terminal:
+Run `npm run local` to start both services. Open [BriefReady](http://127.0.0.1:3000) and press Ctrl+C in the terminal to stop. Alternatively, start the FastAPI backend in one terminal:
 
 ```powershell
 .\.venv\Scripts\python.exe -m uvicorn apps.api.main:app --host 127.0.0.1 --port 8000 --no-access-log
@@ -41,6 +41,12 @@ node node_modules/next/dist/bin/next dev apps/web --webpack -H 127.0.0.1 -p 3000
 ```
 
 Open [BriefReady](http://127.0.0.1:3000). [Health](http://127.0.0.1:8000/health) and [interactive API docs](http://127.0.0.1:8000/docs) are available locally. See [docs/backend-setup.md](docs/backend-setup.md) for Supabase PostgreSQL migration instructions (`001` → `002` → `003`) and environment variable configuration.
+
+## Working with saved projects
+
+* **Settings** lets you save your name, organization, time zone and bio.
+* **Team** lets an owner grant, change or remove access by email. Editors can manage reviews. Viewers can read and export the brief. Both roles can access internal project data. No email is sent. Local authentication does not verify email ownership, so use trusted local accounts and synthetic data.
+* **Budget** compares binary options after you set a base estimate in Review. Enter a limit, mark required features and set priorities from 1 to 5. Results are advisory and do not change answers or terms.
 
 ## Five-Minute Demonstration
 

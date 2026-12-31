@@ -26,6 +26,7 @@ type Version = {
   diff: Record<string, string[]>;
 };
 export type Project = {
+  role?: "owner" | "editor" | "viewer";
   id: string;
   draft: Draft;
   state: State;
