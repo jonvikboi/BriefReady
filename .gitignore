@@ -21,3 +21,7 @@ next-env.d.ts
 
 # Local handoff archives
 /BriefReady-*.zip
+
+# Local ChatGPT Sites checkout and deployment package
+/briefready-site/
+/site-artifact.zip

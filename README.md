@@ -62,3 +62,9 @@ python -m evals.run
 See [the OpenAPI snapshot](packages/contracts/openapi.json) and [generated web models](packages/contracts/api.ts). Integration tests exercise concrete action names and revision conflicts. The hosted workflow installs Chromium. CI itself requires a repository host.
 
 ![Client estimate](docs/screens/client.png)
+
+## Public demo
+
+[Try BriefReady on ChatGPT Sites](https://briefready-141.dampturtle256.chatgpt.site). The standalone demo in [sites/briefready](sites/briefready) runs in the browser and includes a tour of the full app. Accounts and live reviews use the full application described above. After npm ci at the repository root, rebuild the demo with the following command.
+
+    npx vite build sites/briefready
