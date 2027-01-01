@@ -1,66 +1,87 @@
-# BriefReady by 141 coders
+# BriefReady
 
-BriefReady turns a messy client message into a traceable scope draft. A developer can extract requirements linked to exact client quotes, share a short private review link, watch pricing and timeline feasibility update in real time as the client answers, and lock two-party acknowledgement on immutable brief versions.
+Turn a client message into a project brief both sides can review. BriefReady separates requested features from suggestions, records the client's decisions and keeps a history of what each side approved.
 
-**Team:** 141 coders · **Institution:** CHRIST University
+**[Open BriefReady](https://briefready-omega-olive.vercel.app)** · [Practice a client review](https://briefready-omega-olive.vercel.app/swipe) · [Run locally](#run-locally) · [Technical documentation](#technical-documentation)
 
-[Original brief](BriefReady_Master_Prompt.md) · [Architecture](docs/architecture.md) · [API Contracts](docs/api-contracts.md) · [Backend Setup](docs/backend-setup.md) · [Frontend Integration](docs/frontend-integration.md) · [Full-Stack Integration](docs/integration-guide.md) · [Contributors](docs/CONTRIBUTIONS.md) · [AI Disclosure](docs/AI-DISCLOSURE.md) · [Operations](docs/operations.md) · [Evaluation](docs/evaluation.md) · [Verification log](PROGRESS.md)
+Built by **141 coders** at **CHRIST University**.
 
-![Entry screen](docs/screens/entry-1366.png)
+![BriefReady homepage with an online store request ready to generate features](docs/screens/tour/request.png)
 
-## Key Backend & Platform Capabilities
+## Try it without an account
 
-- **Normalized Relational Schema & Supabase Migrations (`supabase/migrations/001`–`003`):** UUID primary keys, foreign keys, integer minor currency units (no floating-point money), immutability triggers for source messages and confirmed brief versions, Row-Level Security (RLS) policies, and Supabase Realtime support. Works locally with SQLite (`BEGIN IMMEDIATE`, `PRAGMA foreign_keys=ON`) with zero cloud account required.
-- **Authentication, Profiles & Multi-User Project RBAC:** Supabase Auth (GoTrue) integration + local scrypt fallback with HttpOnly cookies, Bearer tokens, session restoration, password reset with session revocation, developer profile management, and `owner` / `editor` / `viewer` project memberships.
-- **Private Client Review Links (`/review/{token}`):** 256-bit cryptographically random tokens stored only as SHA-256 hashes, configurable expiration (days or hours), immediate revocation, per-IP rate limiting, strict data minimization (no internal notes, unselected cards, or unrelated projects), answer modification, resume, undo, and idempotent duplicate protection.
-- **Deterministic Budget, Parallel Timeline & Google OR-Tools CP-SAT:** Exact minor-unit pricing calculations (e.g., INR 20,000 budget, INR 18,000 base, +INR 3,000 tracking → INR 21,000 revised estimate & INR 1,000 overrun without auto-approving price), parallel-track critical-path effort estimation, and an isolated Google OR-Tools CP-SAT priority-within-budget recommender with explicit infeasibility conflict explanations.
-- **Real-Time Collaboration & Recovery:** Authenticated Server-Sent Events (`GET /api/v1/projects/{pid}/events`) with `Last-Event-ID` / `since_rev` catch-up, Supabase Realtime refresh broadcasts, and revision-aware polling fallback (`GET /api/v1/projects/{pid}/dashboard?since_rev=...`).
-- **Discussions, Meetings, Immutable Versions & Delta Scope Reviews:** Requirement-anchored discussions (with `internal_only` notes and resolution), meeting slot proposals, auto-generated agendas from unresolved items, provisional meeting outcomes requiring two-party confirmation, critical conflict blocking on version creation, 5-category scope change classification, and changed-decisions-only delta review links.
+Choose **Try an example** or paste the request below. Select **Generate Features**, review the list, then choose **Create Shareable Link**. Open the link in a private browser window to play the client while keeping the developer dashboard visible.
 
-## Run on Windows
+> I need an e-commerce website where customers can browse products, add items to their cart, make payments and track their orders.
 
-Use Node 24, npm, and Python 3.11–3.13. Run from the repository root. Local use needs no cloud account. For a fresh checkout, install once in PowerShell:
+Guest access lasts up to seven days in the same browser. Use **Sign in to save permanently** before the guest workspace expires. Anyone with a review link can respond, so share it only with the intended client. Use sample data for demos and remove sensitive details before sending text for AI analysis.
+
+## From request to reviewed scope
+
+### 1. Separate requests from recommendations
+
+The client asked for a catalogue, cart, payments and order tracking. BriefReady selects those four features and lists recommendations separately. In this walkthrough, the developer also selects user authentication and adds a custom wishlist for the client to consider.
+
+![Suggested features with the four requested items selected and recommendations listed separately](docs/screens/tour/features.png)
+
+### 2. Review one feature at a time
+
+The client can swipe or use the buttons to include, exclude, discuss or defer a feature. They can undo a choice and check the complete list before submitting. The developer sees progress as the client answers.
+
+| Client review | Developer dashboard |
+|:---:|:---:|
+| <img src="docs/screens/tour/client.png" width="295" alt="Mobile review card asking the client whether to include a wishlist"> | <img src="docs/screens/tour/dashboard.png" width="390" alt="Developer dashboard showing five accepted features and one rejected feature"> |
+
+[See the full mobile answer review](docs/screens/tour/answers.png)
+
+### 3. Check the final summary
+
+The client kept all four requested features and accepted user authentication. They excluded the wishlist. The developer can now open **View Final Project Summary** to check the scope, export a brief or send a version for approval.
+
+![Project summary showing the five included features and the wishlist under excluded features](docs/screens/tour/summary.png)
+
+**Submitting answers and approving a version are separate steps.** Each side acknowledges the same version. Later changes can be reviewed against that baseline without rewriting the earlier agreement.
+
+*Screenshots captured in Chrome from the local application at commit [7670e6b](https://github.com/jonvikboi/BriefReady/commit/7670e6b25943b3d561e570cb05b3f65f7e4ff4ac) using a sample project and separate developer and client sessions.*
+
+## Working with a project
+
+| Workspace | What you can do |
+| --- | --- |
+| Analysis | Select a source-backed requirement to highlight the client's exact words. Edit details or record a clarification. |
+| Review | Set the base estimate, price optional features and preview the client's choices. An ₹18,000 base plus ₹3,000 tracking exceeds a ₹20,000 budget by ₹1,000. |
+| Budget | Compare alternatives under a spending limit. Mark essential features and rank optional ones without changing the client's answers. |
+| Discussion | Keep internal notes separate from client conversations, propose meeting times and record outcomes. |
+| Brief and History | Export a checklist or brief, compare revisions and send only changed decisions for review. |
+| Team | Assign editor or viewer access by email. Both roles can see internal project data. Use a review link for clients. |
+
+## Run locally
+
+Use Node.js 24, npm and Python 3.11–3.13. From a fresh checkout on Windows, run these commands in PowerShell.
 
 ```powershell
-npm ci
+npm.cmd ci
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r apps/api/requirements.txt
-Copy-Item .env.example .env
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
+npm.cmd run local
 ```
 
-Run `npm run local` to start both services. Open [BriefReady](http://127.0.0.1:3000) and press Ctrl+C in the terminal to stop. Alternatively, start the FastAPI backend in one terminal:
+Open [the web app](http://127.0.0.1:3000), [API health check](http://127.0.0.1:8000/health) or [interactive API docs](http://127.0.0.1:8000/docs). Press Ctrl+C to stop both services.
 
-```powershell
-.\.venv\Scripts\python.exe -m uvicorn apps.api.main:app --host 127.0.0.1 --port 8000 --no-access-log
-```
+### Configuration
 
-Start the Next.js web app in another:
+Local development supports SQLite and rule-based extraction without cloud credentials. Local accounts do not verify email ownership. Use synthetic data and trusted test accounts.
 
-```powershell
-node node_modules/next/dist/bin/next dev apps/web --webpack -H 127.0.0.1 -p 3000
-```
+| Capability | Configuration |
+| --- | --- |
+| Assisted extraction | Set `GROQ_API_KEY` in the root `.env`. Manual mode skips AI processing. |
+| Hosted storage and authentication | Set `DATABASE_URL`, `SUPABASE_URL` and `SUPABASE_SERVER_SECRET` on the server. |
+| Realtime refresh | Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` in `apps/web/.env.local`. Polling is available as a fallback. |
 
-Open [BriefReady](http://127.0.0.1:3000). [Health](http://127.0.0.1:8000/health) and [interactive API docs](http://127.0.0.1:8000/docs) are available locally. See [docs/backend-setup.md](docs/backend-setup.md) for Supabase PostgreSQL migration instructions (`001` → `002` → `003`) and environment variable configuration.
+For a **fresh Supabase database**, apply [001](supabase/migrations/001_briefready.sql) → [002](supabase/migrations/002_normalized_backend_schema.sql) → [003](supabase/migrations/003_rls_policies_and_realtime.sql) → [004](supabase/migrations/004_guest_workspaces.sql) in order. Migration 004 adds guest workspaces and ownership transfer. Apply only missing migrations to existing installations.
 
-## Working with saved projects
-
-* **Settings** lets you save your name, organization, time zone and bio.
-* **Team** lets an owner grant, change or remove access by email. Editors can manage reviews. Viewers can read and export the brief. Both roles can access internal project data. No email is sent. Local authentication does not verify email ownership, so use trusted local accounts and synthetic data.
-* **Budget** compares binary options after you set a base estimate in Review. Enter a limit, mark required features and set priorities from 1 to 5. Results are advisory and do not change answers or terms.
-* **History** compares a later message with the last confirmed scope. Expand **Review this change only**, check the wording, enter cost and effort, and create a private link. This replaces the previous invitation and preserves earlier versions. Only send the link after checking the question. The client sees the proposed change, budget and estimate. Submitting a preference leaves joint approval for a separate step.
-
-## Five-Minute Demonstration
-
-Open [the practice deck](http://127.0.0.1:3000/swipe) to try three example decisions on a phone-sized screen or laptop. The practice deck stays in memory and does not create a project.
-
-On a yes/no review card, swipe or drag right to include and left to exclude. Release after the label appears. Drag the centre grip up to discuss or down to decide later. With the card focused, use the left and right arrow keys. Every choice also has a button. Undo remains available until submission.
-
-1. Choose **Try an example**, then **Analyse request**. Choose **Online payments**, check the highlighted words and return. Edit project details and copy the checklist and questions (works without sharing with a client).
-2. Choose **Sign in to save or share**, create an account and keep the recovery code private. Select **Continue** and explicitly **Save project**.
-3. Open **Review**. Set the base estimate to 18000 and save. Add a binary question called **Add order tracking?** with the explanation “Customers could check where their order is after dispatch.” Enter 3000 and 3 person-days. Add a separate courier question as a follow-up to tracking if desired.
-4. Select only those cards. Try the preview. Create a private link and open it in a separate browser profile. Check ₹18,000 → ₹21,000 and the ₹1,000 overage. Include, undo and decide later. Submit answers. The client can discuss without an account.
-5. In **Analysis**, record the actual resolutions in Decisions. For the demo exclude tracking, then resolve the other applicable questions. Send from **Brief**, inspect the full proposed scope and confirm the same version from each browser.
-6. In **History**, compare “Please add a mobile app.” against the confirmed exclusion. Adding a proposal or generating a delta review changes only the working draft while preserving the approved version intact.
+Keep server credentials out of Git and browser variables. See [Vercel deployment](docs/vercel.md) for hosted configuration.
 
 ## Verification & Checks
 
@@ -89,10 +110,10 @@ Remove-Item Env:API_ORIGIN
 
 See [the OpenAPI snapshot](packages/contracts/openapi.json) and [generated web models](packages/contracts/api.ts).
 
-![Client estimate](docs/screens/client.png)
+## Technical documentation
 
-## Public demo
+- **Engineering** · [Architecture](docs/architecture.md) · [API contracts](docs/api-contracts.md) · [Backend setup](docs/backend-setup.md) · [Frontend integration](docs/frontend-integration.md) · [Integration guide](docs/integration-guide.md)
+- **Operations** · [Deployment](docs/vercel.md) · [Operations guide](docs/operations.md) · [Evaluation](docs/evaluation.md) · [Verification log](PROGRESS.md)
+- **Project** · [Contributors](docs/CONTRIBUTIONS.md) · [AI disclosure](docs/AI-DISCLOSURE.md) · [Original brief](BriefReady_Master_Prompt.md)
 
-[Try BriefReady on ChatGPT Sites](https://briefready-141.dampturtle256.chatgpt.site). The standalone demo in [sites/briefready](sites/briefready) runs in the browser and includes a tour of the full app. Accounts and live reviews use the full application described above. After npm ci at the repository root, rebuild the demo with the following command.
-
-    npx vite build sites/briefready
+The [standalone browser demo](sites/briefready) is a separate tour. Use the full application for saved projects and live reviews. To rebuild the standalone tour after installing dependencies, run `npx vite build sites/briefready`.
