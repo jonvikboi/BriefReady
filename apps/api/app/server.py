@@ -13,7 +13,15 @@ from fastapi.responses import JSONResponse
 
 from .budget import build_dashboard_summary
 from .collaboration import list_discussions
-from .deps import current_user_email, extract_bearer, verify_guest_session, verify_review_link
+from .deps import (
+    GUEST_COOKIE,
+    current_actor,
+    current_guest_workspace,
+    current_user_email,
+    extract_bearer,
+    verify_guest_session,
+    verify_review_link,
+)
 from .domain import analyse, calculate, lines
 from .provider import enhance
 from .realtime import broker
@@ -21,9 +29,14 @@ from .routes_extended import router as extended_router
 from .schemas import Action, Analysis, Auth, Draft, Link
 from .services import mutate, new, prune_answers, select, validate, view
 from .storage import (
+    GUEST_TTL_SECONDS,
+    MAX_GUEST_PROJECTS,
     auth,
+    claim_guest_projects,
+    create_or_get_guest_workspace,
     deny,
     digest,
+    get_guest_expiry_for_owner,
     get_project_role,
     list_accessible_project_ids,
     load,
@@ -141,7 +154,8 @@ def health():
 async def analysis(a: Analysis):
     if not a.text.strip():
         deny("Enter a request.", 422)
-    return await enhance(analyse(a))
+    custom_title = bool(a.title.strip() and a.title.strip() != "Untitled project")
+    return await enhance(analyse(a), custom_title=custom_title)
 
 
 @api.post("/calculate")
@@ -151,7 +165,7 @@ def compute(d: Draft):
 
 
 def user(db, req):
-    return current_user_email(db, req)
+    return current_actor(db, req)
 
 
 AUTH_ALIASES = {
@@ -190,6 +204,11 @@ def authenticate(op: str, a: Auth, req: Request, response: Response):
         if canonical_op not in ("login", "register", "reset"):
             deny()
         token, data = auth(db, canonical_op, a)
+        claimed_ids: list[str] = []
+        guest_tok = req.cookies.get(GUEST_COOKIE, "")
+        if guest_tok and canonical_op in ("login", "register"):
+            claimed_ids = claim_guest_projects(db, guest_tok, data["email"])
+            response.delete_cookie(GUEST_COOKIE)
         response.set_cookie(
             "br",
             token,
@@ -198,21 +217,79 @@ def authenticate(op: str, a: Auth, req: Request, response: Response):
             samesite="lax",
             secure=origins[0].startswith("https"),
         )
-        return {**data, "access_token": token}
+        return {**data, "access_token": token, "claimed_project_ids": claimed_ids}
+
+
+@api.post("/guest/session")
+def start_guest_session(req: Request, response: Response):
+    with transaction() as db:
+        token, gw = create_or_get_guest_workspace(db, req.cookies.get(GUEST_COOKIE, ""))
+        if token:
+            response.set_cookie(
+                GUEST_COOKIE,
+                token,
+                max_age=GUEST_TTL_SECONDS,
+                httponly=True,
+                samesite="lax",
+                secure=origins[0].startswith("https"),
+            )
+        return dict(guest=True, expires_at=gw["expires"])
+
+
+@api.post("/guest/claim")
+def claim_guest_workspace(req: Request, response: Response):
+    with transaction() as db:
+        email = current_user_email(db, req)
+        guest_tok = req.cookies.get(GUEST_COOKIE, "")
+        claimed_ids = claim_guest_projects(db, guest_tok, email) if guest_tok else []
+        if guest_tok:
+            response.delete_cookie(GUEST_COOKIE)
+        return dict(claimed_count=len(claimed_ids), project_ids=claimed_ids)
 
 
 @api.get("/me")
 def me(req: Request):
+    storage_mode = "postgresql" if os.getenv("DATABASE_URL") else "sqlite"
     with transaction() as db:
         try:
-            return dict(email=user(db, req), remote=remote())
+            email = current_user_email(db, req)
+            return dict(
+                email=email,
+                remote=remote(),
+                guest=False,
+                guest_expires=None,
+                storage=storage_mode,
+            )
         except HTTPException:
-            return dict(email="", remote=remote())
+            gw = current_guest_workspace(db, req)
+            if gw:
+                return dict(
+                    email="",
+                    remote=remote(),
+                    guest=True,
+                    guest_expires=gw["expires"],
+                    storage=storage_mode,
+                )
+            return dict(
+                email="",
+                remote=remote(),
+                guest=False,
+                guest_expires=None,
+                storage=storage_mode,
+            )
 
 
 def workspace_view(db, pid, actor):
     p = load(db, pid, actor)
-    return {**view(p), "role": get_project_role(db, pid, actor, p["owner"])}
+    open_disc = list_discussions(db, pid, status="open")
+    is_guest = p.get("owner", "").startswith("guest:")
+    return {
+        **view(p),
+        "role": get_project_role(db, pid, actor, p["owner"]),
+        "guest": is_guest,
+        "guest_expires": get_guest_expiry_for_owner(db, p["owner"]) if is_guest else None,
+        "dashboard": build_dashboard_summary(p, open_discussions=open_disc),
+    }
 
 
 @api.get("/projects")
@@ -232,8 +309,10 @@ def create(a: Action, req: Request):
         p["id"] = digest(owner + ":" + a.key)[:32]
         if db("select id from projects where id=?", p["id"]).fetchone():
             return workspace_view(db, p["id"], owner)
+        if owner.startswith("guest:") and len(list_accessible_project_ids(db, owner)) >= MAX_GUEST_PROJECTS:
+            deny("Guest workspace limit reached. Sign in to create more projects.", 429)
         save(db, p)
-        return {**view(p), "role": "owner"}
+        return workspace_view(db, p["id"], owner)
 
 
 @api.delete("/projects/{pid}")
@@ -302,6 +381,7 @@ def change(pid: str, op: str, a: Action, req: Request):
     if snap is not None:
         summary = build_dashboard_summary(snap, open_discussions=open_disc)
         broker.publish(snap["id"], f"developer_{op}", snap["rev"], summary)
+        out["dashboard"] = summary
     return out
 
 

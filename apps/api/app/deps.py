@@ -5,7 +5,9 @@ import time
 
 from fastapi import Request
 
-from .storage import account, deny, digest, load, transaction
+from .storage import account, deny, digest, get_guest_workspace, load, transaction
+
+GUEST_COOKIE = "br_guest"
 
 SENSITIVE_KEYS = frozenset(
     {
@@ -40,6 +42,20 @@ def current_user_email(db, req: Request) -> str:
     return account(db, req.cookies.get("br", ""), extract_bearer(req))
 
 
+def current_guest_workspace(db, req: Request) -> dict | None:
+    return get_guest_workspace(db, req.cookies.get(GUEST_COOKIE, ""))
+
+
+def current_actor(db, req: Request) -> str:
+    try:
+        return current_user_email(db, req)
+    except Exception:
+        gw = current_guest_workspace(db, req)
+        if gw:
+            return gw["owner_key"]
+        deny("Sign in again to continue.", 401)
+
+
 def get_current_user(req: Request) -> AuthenticatedUser:
     with transaction() as db:
         email = current_user_email(db, req)
@@ -49,9 +65,9 @@ def get_current_user(req: Request) -> AuthenticatedUser:
 def require_project_access(
     db, pid: str, req: Request, roles=("owner", "editor", "viewer")
 ) -> tuple[dict, str]:
-    email = current_user_email(db, req)
-    p = load(db, pid, email, required_roles=roles)
-    return p, email
+    actor = current_actor(db, req)
+    p = load(db, pid, actor, required_roles=roles)
+    return p, actor
 
 
 def verify_review_link(db, token_hash: str) -> dict:

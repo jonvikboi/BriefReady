@@ -142,6 +142,38 @@
         }
       }
     },
+    "/api/v1/guest/session": {
+      "post": {
+        "summary": "Start Guest Session",
+        "operationId": "start_guest_session_api_v1_guest_session_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/guest/claim": {
+      "post": {
+        "summary": "Claim Guest Workspace",
+        "operationId": "claim_guest_workspace_api_v1_guest_claim_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/me": {
       "get": {
         "summary": "Me",
@@ -458,6 +490,91 @@
             }
           },
           "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/instant-share": {
+      "post": {
+        "summary": "Instant Share Project",
+        "description": "Create a project, save selected features, and generate a client review link in one atomic step.",
+        "operationId": "instant_share_project_api_v1_projects_instant_share_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstantShareRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{pid}/regenerate": {
+      "post": {
+        "summary": "Regenerate Project Features",
+        "description": "Regenerate AI feature suggestions from the original client message while keeping custom features.",
+        "operationId": "regenerate_project_features_api_v1_projects__pid__regenerate_post",
+        "parameters": [
+          {
+            "name": "pid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Pid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequirementDeleteRequest"
+              }
+            }
+          }
         },
         "responses": {
           "200": {
@@ -2652,6 +2769,22 @@
             ],
             "title": "Relation",
             "default": "Follow-up"
+          },
+          "source_type": {
+            "type": "string",
+            "enum": [
+              "explicit",
+              "recommended",
+              "clarification",
+              "custom"
+            ],
+            "title": "Source Type",
+            "default": "custom"
+          },
+          "selected": {
+            "type": "boolean",
+            "title": "Selected",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -3120,6 +3253,43 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "InstantShareRequest": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 8,
+            "title": "Key"
+          },
+          "draft": {
+            "$ref": "#/components/schemas/Draft"
+          },
+          "card_ids": {
+            "items": {
+              "type": "string",
+              "maxLength": 16000
+            },
+            "type": "array",
+            "maxItems": 25,
+            "minItems": 1,
+            "title": "Card Ids"
+          },
+          "days": {
+            "type": "integer",
+            "maximum": 90.0,
+            "minimum": 1.0,
+            "title": "Days",
+            "default": 7
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "draft",
+          "card_ids"
+        ],
+        "title": "InstantShareRequest"
       },
       "Item": {
         "properties": {
@@ -3957,7 +4127,7 @@
               "maxLength": 16000
             },
             "type": "array",
-            "maxItems": 10,
+            "maxItems": 25,
             "minItems": 1,
             "title": "Card Ids"
           },

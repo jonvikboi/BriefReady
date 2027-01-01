@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { checklist, money, Draft } from "./api";
+import { checklist, money, whatsappShareUrl, Draft } from "./api";
 it("keeps renamed exclusions and approval labels consistent", () => {
   const d = {
     items: [
@@ -30,4 +30,10 @@ it("keeps exclusions out", () => {
       cards: [],
     } as unknown as Draft),
   ).toBe("");
+});
+it("builds WhatsApp share link safely", () => {
+  const url = whatsappShareUrl("Shop App", "https://example.com/review#abc");
+  expect(url).toContain("https://wa.me/?text=");
+  expect(decodeURIComponent(url)).toContain("Shop App");
+  expect(decodeURIComponent(url)).toContain("https://example.com/review#abc");
 });

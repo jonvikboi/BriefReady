@@ -128,6 +128,14 @@ create table if not exists sessions(
     email text not null,
     expires bigint not null
 );
+create table if not exists guest_workspaces(
+    id text primary key,
+    owner_key text unique not null,
+    expires bigint not null,
+    claimed_by text,
+    created_at text not null default '',
+    updated_at text not null default ''
+);
 create table if not exists projects(
     id text primary key,
     owner text not null,
@@ -402,6 +410,7 @@ create index if not exists by_owner on projects(owner);
 create index if not exists idx_pm_email on project_members(email);
 create index if not exists idx_pm_project on project_members(project_id);
 create index if not exists idx_sessions_expires on sessions(expires);
+create index if not exists idx_guest_workspaces_expires on guest_workspaces(expires);
 create index if not exists idx_reqs_project on requirements(project_id);
 create index if not exists idx_cards_project on review_cards(project_id);
 create index if not exists idx_decisions_project on client_decisions(project_id, card_key);
@@ -618,6 +627,164 @@ def auth(db, op, a):
     )
     ensure_profile(db, email)
     return token, dict(email=email, recovery=code)
+
+
+# ---------------------------------------------------------------------------
+# Guest Workspaces (Temporary, DB-backed, Claimable)
+# ---------------------------------------------------------------------------
+
+GUEST_TTL_SECONDS = 7 * 86400
+MAX_GUEST_PROJECTS = 10
+
+
+def cleanup_expired_guests(db):
+    now_ts = int(time.time())
+    expired = db(
+        "select owner_key from guest_workspaces where expires<=? and claimed_by is null",
+        now_ts,
+    ).fetchall()
+    for (owner_key,) in expired:
+        db("delete from projects where owner=?", owner_key)
+    db(
+        "delete from guest_workspaces where expires<=? and claimed_by is null",
+        now_ts,
+    )
+
+
+def get_guest_workspace(db, token: str) -> dict | None:
+    candidate = (token or "").strip()
+    if not candidate:
+        return None
+    now_ts = int(time.time())
+    row = db(
+        "select id, owner_key, expires, claimed_by from guest_workspaces where id=? and expires>? and claimed_by is null",
+        digest(candidate),
+        now_ts,
+    ).fetchone()
+    if not row:
+        return None
+    return dict(id=row[0], owner_key=row[1], expires=int(row[2]), claimed_by=row[3])
+
+
+def get_guest_expiry_for_owner(db, owner_key: str) -> int | None:
+    if not owner_key.startswith("guest:"):
+        return None
+    row = db(
+        "select expires from guest_workspaces where owner_key=? and claimed_by is null",
+        owner_key,
+    ).fetchone()
+    return int(row[0]) if row else None
+
+
+def create_or_get_guest_workspace(db, existing_token: str = "") -> tuple[str | None, dict]:
+    cleanup_expired_guests(db)
+    existing = get_guest_workspace(db, existing_token)
+    if existing:
+        db(
+            "update guest_workspaces set updated_at=? where id=?",
+            _now_iso(),
+            existing["id"],
+        )
+        return None, existing
+    token = secret()
+    owner_key = f"guest:{uuid4().hex}"
+    expires = int(time.time()) + GUEST_TTL_SECONDS
+    now_iso = _now_iso()
+    gid = digest(token)
+    db(
+        "insert into guest_workspaces(id, owner_key, expires, claimed_by, created_at, updated_at) values(?,?,?,?,?,?)",
+        gid,
+        owner_key,
+        expires,
+        None,
+        now_iso,
+        now_iso,
+    )
+    return token, dict(id=gid, owner_key=owner_key, expires=expires, claimed_by=None)
+
+
+def claim_guest_projects(db, guest_token: str, email: str) -> list[str]:
+    gw = get_guest_workspace(db, guest_token)
+    if not gw:
+        return []
+    clean_email = email.strip().lower()
+    owner_key = gw["owner_key"]
+    rows = db(
+        "select id, body from projects where owner=?",
+        owner_key,
+    ).fetchall()
+    claimed_ids: list[str] = []
+    now_iso = _now_iso()
+    for pid, body in rows:
+        p = json.loads(body)
+        p["owner"] = clean_email
+        p["rev"] = int(p.get("rev", 0)) + 1
+        p["updated"] = now_iso
+        d = p.get("draft") or {}
+        p.setdefault("history", []).append(
+            dict(
+                actor=clean_email,
+                date=now_iso,
+                action="claim_guest_project",
+                id=pid,
+                value="Saved to registered account",
+                rev=p["rev"],
+                estimate=None,
+                currency=d.get("currency", "INR"),
+                version=0,
+                question="",
+            )
+        )
+        if is_postgres():
+            db(
+                "update projects set owner=?, body=?, rev=?, updated=? where id=?",
+                clean_email,
+                json.dumps(p),
+                p["rev"],
+                now_iso,
+                pid,
+            )
+        else:
+            db(
+                "update projects set owner=?, body=?, rev=?, updated=? where id=?",
+                clean_email,
+                json.dumps(p),
+                p["rev"],
+                now_iso,
+                pid,
+            )
+        db(
+            "delete from project_members where project_id=? and lower(email)=?",
+            pid,
+            owner_key.lower(),
+        )
+        db(
+            "update source_messages set created_by=? where project_id=? and lower(created_by)=?",
+            clean_email,
+            pid,
+            owner_key.lower(),
+        )
+        db(
+            "update review_sessions set created_by=? where project_id=? and lower(created_by)=?",
+            clean_email,
+            pid,
+            owner_key.lower(),
+        )
+        db(
+            "update scope_change_requests set created_by=? where project_id=? and lower(created_by)=?",
+            clean_email,
+            pid,
+            owner_key.lower(),
+        )
+        sync_project_relations(db, p)
+        claimed_ids.append(pid)
+    db(
+        "update guest_workspaces set claimed_by=?, updated_at=? where id=?",
+        clean_email,
+        now_iso,
+        gw["id"],
+    )
+    return claimed_ids
 
 
 # ---------------------------------------------------------------------------

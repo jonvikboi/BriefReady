@@ -54,6 +54,8 @@ test("workspace pages fit phone and desktop with the paper theme", async ({
   await capture("/reviews", "reviews", ".noResults");
   await capture("/discussions", "discussions", ".noResults");
   for (const [name, selector] of [
+    ["features", ".split"],
+    ["dashboard", ".split"],
     ["analysis", ".draft"],
     ["review", ".split"],
     ["discussions", ".document"],

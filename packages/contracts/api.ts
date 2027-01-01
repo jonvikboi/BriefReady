@@ -72,6 +72,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/guest/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start Guest Session */
+        post: operations["start_guest_session_api_v1_guest_session_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/guest/claim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Claim Guest Workspace */
+        post: operations["claim_guest_workspace_api_v1_guest_claim_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me": {
         parameters: {
             query?: never;
@@ -173,6 +207,46 @@ export interface paths {
         put?: never;
         /** Create Project From Message */
         post: operations["create_project_from_message_api_v1_projects_from_message_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/instant-share": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Instant Share Project
+         * @description Create a project, save selected features, and generate a client review link in one atomic step.
+         */
+        post: operations["instant_share_project_api_v1_projects_instant_share_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{pid}/regenerate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Regenerate Project Features
+         * @description Regenerate AI feature suggestions from the original client message while keeping custom features.
+         */
+        post: operations["regenerate_project_features_api_v1_projects__pid__regenerate_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -962,6 +1036,17 @@ export interface components {
              * @enum {string}
              */
             relation: "Prerequisite" | "Follow-up" | "Alternative" | "Incompatible";
+            /**
+             * Source Type
+             * @default custom
+             * @enum {string}
+             */
+            source_type: "explicit" | "recommended" | "clarification" | "custom";
+            /**
+             * Selected
+             * @default false
+             */
+            selected: boolean;
         };
         /** DeltaReviewCreateRequest */
         DeltaReviewCreateRequest: {
@@ -1152,6 +1237,19 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** InstantShareRequest */
+        InstantShareRequest: {
+            /** Key */
+            key?: string;
+            draft: components["schemas"]["Draft"];
+            /** Card Ids */
+            card_ids: string[];
+            /**
+             * Days
+             * @default 7
+             */
+            days: number;
         };
         /** Item */
         Item: {
@@ -1612,6 +1710,46 @@ export interface operations {
             };
         };
     };
+    start_guest_session_api_v1_guest_session_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    claim_guest_workspace_api_v1_guest_claim_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
     me_api_v1_me_get: {
         parameters: {
             query?: never;
@@ -1904,6 +2042,74 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ProjectFromMessageRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    instant_share_project_api_v1_projects_instant_share_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InstantShareRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    regenerate_project_features_api_v1_projects__pid__regenerate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RequirementDeleteRequest"];
             };
         };
         responses: {

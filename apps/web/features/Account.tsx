@@ -129,11 +129,15 @@ export function Account({
 export function Dashboard({
   list,
   email,
+  guest = false,
   page,
+  onOpenSignIn,
 }: {
   list: Project[];
   email: string;
+  guest?: boolean;
   page: string;
+  onOpenSignIn?: () => void;
 }) {
   const router = useRouter();
   const [query, search] = useState(""),
@@ -202,16 +206,22 @@ export function Dashboard({
           <Settings />
           Settings
         </Link>
-        <small>{email}</small>
-        <button
-          onClick={async () => {
-            await api("/auth/logout", { email });
-            router.replace("/");
-          }}
-        >
-          <LogOut />
-          Sign out
-        </button>
+        <small>{email || (guest ? "Guest workspace" : "")}</small>
+        {email ? (
+          <button
+            onClick={async () => {
+              await api("/auth/logout", { email });
+              router.replace("/");
+            }}
+          >
+            <LogOut />
+            Sign out
+          </button>
+        ) : (
+          <button type="button" onClick={() => (onOpenSignIn ? onOpenSignIn() : router.push("/login"))}>
+            Sign in to save
+          </button>
+        )}
       </nav>
       <main className="content">
         {page === "settings" ? (
@@ -294,8 +304,10 @@ export function Dashboard({
                           : page === "discussions"
                             ? "discussions"
                             : page === "reviews"
-                              ? "review"
-                              : "analysis")
+                              ? "dashboard"
+                              : p.review
+                                ? "dashboard"
+                                : "features")
                       }
                     >
                       <h2>
@@ -315,8 +327,8 @@ export function Dashboard({
                         (p.role === "viewer"
                           ? "brief"
                           : p.review
-                            ? "review"
-                            : "analysis")
+                            ? "dashboard"
+                            : "features")
                       }
                     >
                       {p.status === "Confirmed"

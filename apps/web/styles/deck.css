@@ -189,6 +189,14 @@
   [data-cue="Deferred"] .swipeStamp {
     color: var(--hover);
   }
+  .swipeCard[data-drag-dir="Include"] {
+    border-color: var(--good);
+    box-shadow: 0 12px 28px #14634b22;
+  }
+  .swipeCard[data-drag-dir="Exclude"] {
+    border-color: var(--bad);
+    box-shadow: 0 12px 28px #943b3122;
+  }
   @media (max-height: 780px), (max-width: 380px) {
     .deckBanner {
       padding-block: 2px;

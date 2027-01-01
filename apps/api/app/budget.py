@@ -353,15 +353,61 @@ def build_dashboard_summary(p: dict, open_discussions: list[dict] | None = None)
     if review:
         snap = Draft(**review["draft"])
         snap_state = calculate(snap)
+        snap_active_set = set(snap_state["active"])
         snap_total = len(snap_state["active"])
         snap_answered = sum(
-            1 for cid in snap_state["active"] if snap.answers.get(cid)
+            1
+            for cid in snap_state["active"]
+            if snap.answers.get(cid, "") not in ("", "Deferred", "Discuss")
         )
         completion_pct = (
             round((snap_answered / snap_total) * 100.0, 1) if snap_total > 0 else 100.0
         )
+        total_features = snap_total
+        accepted_count = sum(
+            1
+            for cid in snap_state["active"]
+            if snap.answers.get(cid) == "Include"
+            or (
+                next((c.kind for c in snap.cards if c.id == cid), "binary") != "binary"
+                and snap.answers.get(cid, "") not in ("", "Deferred", "Discuss", "Exclude")
+            )
+        )
+        rejected_count = sum(
+            1 for cid in snap_state["active"] if snap.answers.get(cid) == "Exclude"
+        )
+        deferred_count = sum(
+            1 for cid in snap_state["active"] if snap.answers.get(cid) == "Deferred"
+        )
+        discuss_count = sum(
+            1 for cid in snap_state["active"] if snap.answers.get(cid) == "Discuss"
+        )
+        pending_count = len(snap_state["pending"])
+        review_expires_at = int(review.get("expires") or 0) or None
     else:
         completion_pct = readiness["percentage"]
+        binary_active = [c for c in draft.cards if c.id in state["active"] and c.kind == "binary"]
+        total_features = len(binary_active)
+        accepted_count = sum(1 for c in binary_active if draft.answers.get(c.id) == "Include")
+        rejected_count = sum(1 for c in binary_active if draft.answers.get(c.id) == "Exclude")
+        deferred_count = sum(1 for c in binary_active if draft.answers.get(c.id) == "Deferred")
+        discuss_count = sum(1 for c in binary_active if draft.answers.get(c.id) == "Discuss")
+        pending_count = sum(
+            1
+            for c in binary_active
+            if draft.answers.get(c.id, "") in ("", "Deferred", "Discuss")
+        )
+        review_expires_at = None
+
+    latest_hist = (p.get("history") or [])[-1] if p.get("history") else None
+    last_activity_at = str((latest_hist or {}).get("date") or p.get("updated") or "")
+    if latest_hist:
+        q = latest_hist.get("question") or ""
+        v = latest_hist.get("value") or ""
+        act = latest_hist.get("action") or "update"
+        last_activity_summary = f"{latest_hist.get('actor', 'User')}: {act} {q} {v}".strip()[:240]
+    else:
+        last_activity_summary = ""
 
     accepted_features = [
         dict(
@@ -421,6 +467,15 @@ def build_dashboard_summary(p: dict, open_discussions: list[dict] | None = None)
         review_completion_percentage=completion_pct,
         review_submitted=review_submitted,
         review_active=review_active,
+        total_features=total_features,
+        accepted_count=accepted_count,
+        rejected_count=rejected_count,
+        pending_count=pending_count,
+        deferred_count=deferred_count,
+        discuss_count=discuss_count,
+        last_activity_at=last_activity_at,
+        last_activity_summary=last_activity_summary,
+        review_expires_at=review_expires_at,
         accepted_features=accepted_features,
         rejected_features=rejected_features,
         pending_discussions=len(threads) + len(discuss_cards),

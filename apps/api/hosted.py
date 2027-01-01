@@ -38,7 +38,10 @@ async def hosted_storage(request, call_next):
                 headers={"Cache-Control": "no-store"},
             )
         if path == "/api/v1/me" and request.method == "GET":
-            return JSONResponse({"email": "", "remote": False}, headers={"Cache-Control": "no-store"})
+            return JSONResponse(
+                {"email": "", "remote": False, "guest": False, "guest_expires": None, "storage": "disabled"},
+                headers={"Cache-Control": "no-store"},
+            )
         if path not in {"/health", "/api/v1/analyze", "/api/v1/calculate"}:
             return error(503, "Guest mode. Configure Supabase to enable accounts and saved projects.")
     response = await call_next(request)

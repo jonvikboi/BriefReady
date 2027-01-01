@@ -34,6 +34,7 @@ from .collaboration import (
     resolve_discussion_thread,
 )
 from .deps import (
+    current_actor,
     current_user_email,
     require_project_access,
     verify_guest_session,
@@ -52,6 +53,7 @@ from .schemas import (
     DiscussionResolveRequest,
     Draft,
     FeatureEstimatePatchRequest,
+    InstantShareRequest,
     Item,
     MeetingOutcomeConfirmRequest,
     MeetingOutcomeRequest,
@@ -80,10 +82,14 @@ from .services import (
     view,
 )
 from .storage import (
+    MAX_GUEST_PROJECTS,
     add_member,
     deny,
     digest,
     ensure_profile,
+    get_guest_expiry_for_owner,
+    get_project_role,
+    list_accessible_project_ids,
     list_members,
     load,
     remote,
@@ -196,7 +202,7 @@ async def create_project_from_message(body: ProjectFromMessageRequest, req: Requ
     if not body.text.strip():
         deny("Enter a client message.", 422)
     with transaction() as db:
-        owner = current_user_email(db, req)
+        owner = current_actor(db, req)
         pid = digest(owner + ":" + body.key)[:32]
         existing = db("select id from projects where id=?", pid).fetchone()
         if existing:
@@ -206,7 +212,10 @@ async def create_project_from_message(body: ProjectFromMessageRequest, req: Requ
                 dashboard=build_dashboard_summary(p),
                 replayed=True,
             )
+        if owner.startswith("guest:") and len(list_accessible_project_ids(db, owner)) >= MAX_GUEST_PROJECTS:
+            deny("Guest workspace limit reached. Sign in to create more projects.", 429)
 
+    custom_title = bool(body.title.strip() and body.title.strip() != "Untitled project")
     # Run existing AI analysis service outside the DB write lock
     draft = await enhance(
         analyse(
@@ -216,7 +225,8 @@ async def create_project_from_message(body: ProjectFromMessageRequest, req: Requ
                 title=body.title,
                 client=body.client,
             )
-        )
+        ),
+        custom_title=custom_title,
     )
     if body.currency is not None:
         draft.currency = body.currency
@@ -226,7 +236,7 @@ async def create_project_from_message(body: ProjectFromMessageRequest, req: Requ
         draft.budget = body.stated_budget_minor
 
     with transaction() as db:
-        owner = current_user_email(db, req)
+        owner = current_actor(db, req)
         pid = digest(owner + ":" + body.key)[:32]
         if db("select id from projects where id=?", pid).fetchone():
             p = load(db, pid, owner)
@@ -256,6 +266,175 @@ async def create_project_from_message(body: ProjectFromMessageRequest, req: Requ
         summary = build_dashboard_summary(p)
     broker.publish(p["id"], "project_created", p["rev"], summary)
     return dict(project=result_view, dashboard=summary, replayed=False)
+
+
+@router.post("/projects/instant-share")
+def instant_share_project(body: InstantShareRequest, req: Request):
+    """Create a project, save selected features, and generate a client review link in one atomic step."""
+    with transaction() as db:
+        owner = current_actor(db, req)
+        pid = digest(owner + ":" + body.key)[:32]
+        existing = db("select id from projects where id=?", pid).fetchone()
+        if existing:
+            p = load(db, pid, owner)
+            open_disc = list_discussions(db, pid, status="open")
+            summary = build_dashboard_summary(p, open_discussions=open_disc)
+            is_guest = owner.startswith("guest:")
+            return dict(
+                project={
+                    **view(p),
+                    "role": get_project_role(db, pid, owner, p["owner"]),
+                    "guest": is_guest,
+                    "guest_expires": get_guest_expiry_for_owner(db, owner) if is_guest else None,
+                    "dashboard": summary,
+                },
+                token="",
+                review_url_path="",
+                expires=p["review"]["expires"] if p.get("review") else None,
+                dashboard=summary,
+                replayed=True,
+            )
+        if owner.startswith("guest:") and len(list_accessible_project_ids(db, owner)) >= MAX_GUEST_PROJECTS:
+            deny("Guest workspace limit reached. Sign in to create more projects.", 429)
+
+        selected_set = set(body.card_ids)
+        d = body.draft.model_copy(deep=True)
+        for c in d.cards:
+            c.selected = c.id in selected_set
+
+        p = new(d, owner)
+        p["id"] = pid
+        save(db, p)
+        token = create_review_session(db, p, d, body.card_ids, 86400 * body.days)
+        p["rev"] = 1
+        p["updated"] = now()
+        p["keys"].append(body.key)
+        p["history"].append(
+            dict(
+                actor="Guest developer" if owner.startswith("guest:") else f"Developer ({owner})",
+                date=now(),
+                action="instant_share",
+                id=pid,
+                value=f"Created review link ({len(body.card_ids)} features)",
+                rev=p["rev"],
+                estimate=calculate(Draft(**p["draft"]))["total"],
+                currency=d.currency,
+                version=0,
+                question="",
+            )
+        )
+        save(db, p)
+        open_disc = list_discussions(db, pid, status="open")
+        summary = build_dashboard_summary(p, open_discussions=open_disc)
+        is_guest = owner.startswith("guest:")
+        proj_view = {
+            **view(p),
+            "role": "owner",
+            "guest": is_guest,
+            "guest_expires": get_guest_expiry_for_owner(db, owner) if is_guest else None,
+            "dashboard": summary,
+        }
+        expires = p["review"]["expires"]
+    broker.publish(pid, "review_created", proj_view["rev"], summary)
+    return dict(
+        project=proj_view,
+        token=token,
+        review_url_path=f"/review/{token}",
+        expires=expires,
+        dashboard=summary,
+        replayed=False,
+    )
+
+
+@router.post("/projects/{pid}/regenerate")
+async def regenerate_project_features(pid: str, body: RequirementDeleteRequest, req: Request):
+    """Regenerate AI feature suggestions from the original client message while keeping custom features."""
+    with transaction() as db:
+        p, actor = require_project_access(db, pid, req, roles=("owner", "editor"))
+        if body.key in p["keys"]:
+            open_disc = list_discussions(db, pid, status="open")
+            summary = build_dashboard_summary(p, open_discussions=open_disc)
+            is_guest = p.get("owner", "").startswith("guest:")
+            return {
+                **view(p),
+                "role": get_project_role(db, pid, actor, p["owner"]),
+                "guest": is_guest,
+                "guest_expires": get_guest_expiry_for_owner(db, p["owner"]) if is_guest else None,
+                "dashboard": summary,
+            }
+        if body.rev != p["rev"]:
+            return _conflict_response(p)
+        d_cur = Draft(**p["draft"])
+        if not d_cur.sources:
+            deny("Original client message is required to regenerate features.", 422)
+        source_text = d_cur.sources[0].text
+        title = d_cur.title
+        client_name = d_cur.client
+
+    fresh = await enhance(
+        analyse(Analysis(text=source_text, title=title, client=client_name)),
+        custom_title=bool(title and title != "Untitled project"),
+    )
+
+    with transaction() as db:
+        p, actor = require_project_access(db, pid, req, roles=("owner", "editor"))
+        if body.key in p["keys"]:
+            open_disc = list_discussions(db, pid, status="open")
+            summary = build_dashboard_summary(p, open_discussions=open_disc)
+            is_guest = p.get("owner", "").startswith("guest:")
+            return {
+                **view(p),
+                "role": get_project_role(db, pid, actor, p["owner"]),
+                "guest": is_guest,
+                "guest_expires": get_guest_expiry_for_owner(db, p["owner"]) if is_guest else None,
+                "dashboard": summary,
+            }
+        if body.rev != p["rev"]:
+            return _conflict_response(p)
+
+        def apply_regen():
+            d = Draft(**p["draft"])
+            custom_cards = [c for c in d.cards if c.source_type == "custom"]
+            custom_titles = {c.question.strip().lower() for c in custom_cards}
+            new_cards = [
+                c
+                for c in fresh.cards
+                if c.question.strip().lower() not in custom_titles
+            ]
+            d.cards = new_cards + custom_cards
+            d.mode = fresh.mode
+            d.model = fresh.model
+            d.warnings = fresh.warnings
+            update(p, d)
+            return {}
+
+        res = _apply_versioned_mutation(
+            db,
+            p,
+            body.rev,
+            body.key,
+            "regenerate_features",
+            f"Developer ({actor})",
+            apply_regen,
+            entity_id=pid,
+            summary_text="Regenerated feature suggestions",
+        )
+        if isinstance(res, JSONResponse):
+            return res
+        open_disc = list_discussions(db, pid, status="open")
+        snap = dict(p)
+        summary = build_dashboard_summary(snap, open_discussions=open_disc)
+        is_guest = snap.get("owner", "").startswith("guest:")
+        out = {
+            **res["project"],
+            "role": get_project_role(db, pid, actor, snap["owner"]),
+            "guest": is_guest,
+            "guest_expires": get_guest_expiry_for_owner(db, snap["owner"]) if is_guest else None,
+            "dashboard": summary,
+        }
+    if not res["replayed"]:
+        _publish_after_commit(snap, "features_regenerated", open_disc)
+    return out
 
 
 @router.patch("/projects/{pid}")
@@ -325,6 +504,8 @@ def get_project_members(pid: str, req: Request):
 def invite_project_member(pid: str, body: MemberInviteRequest, req: Request):
     with transaction() as db:
         _, email = require_project_access(db, pid, req, roles=("owner",))
+        if email.startswith("guest:"):
+            deny("Create an account or sign in to invite team members.", 403)
         member = add_member(db, pid, body.email, body.role, invited_by=email)
         return member
 

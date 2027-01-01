@@ -58,10 +58,23 @@ export function SwipeCard({
     width: number;
   } | null>(null);
   const [cue, setCue] = useState<Choice>();
+  const [dragDir, setDragDir] = useState<"Include" | "Exclude">();
+  const prevCue = useRef<Choice | undefined>(undefined);
   const threshold = (width: number) => Math.max(46, width * 0.28);
+  function haptic(ms: number) {
+    if (reduced || typeof navigator === "undefined" || !("vibrate" in navigator))
+      return;
+    try {
+      navigator.vibrate(ms);
+    } catch {
+      /* ignore unsupported devices */
+    }
+  }
   function reset() {
     drag.current = null;
+    prevCue.current = undefined;
     setCue(undefined);
+    setDragDir(undefined);
     for (const axis of [x, y])
       animate(axis, 0, { duration: reduced ? 0 : 0.18, ease: "easeOut" });
     animate(opacity, 1, { duration: reduced ? 0 : 0.14 });
@@ -69,7 +82,9 @@ export function SwipeCard({
   async function commit(value: Choice) {
     if (busy || pending.current) return;
     pending.current = true;
+    haptic(16);
     setCue(value);
+    setDragDir(undefined);
     const horizontal = value === "Include" || value === "Exclude";
     const direction = value === "Include" || value === "Deferred" ? 1 : -1;
     const duration = reduced ? 0 : 0.18;
@@ -137,8 +152,19 @@ export function SwipeCard({
       if (ready && !busy) void commit(choice);
       else reset();
     } else {
-      if (!reduced) (d.vertical ? y : x).set(clearDirection ? delta * 0.68 : 0);
-      setCue(ready ? choice : undefined);
+      if (!reduced)
+        (d.vertical ? y : x).set(
+          clearDirection ? delta * (d.vertical ? 0.72 : 0.9) : 0,
+        );
+      const nextCue = ready ? choice : undefined;
+      if (nextCue && nextCue !== prevCue.current) haptic(10);
+      prevCue.current = nextCue;
+      setCue(nextCue);
+      if (!d.vertical && clearDirection && distance > 22) {
+        setDragDir(delta > 0 ? "Include" : "Exclude");
+      } else {
+        setDragDir(undefined);
+      }
     }
   }
   useEffect(() => {
@@ -146,6 +172,31 @@ export function SwipeCard({
     if (node && document.activeElement === document.body)
       node.focus({ preventScroll: true });
   }, []);
+  useEffect(() => {
+    if (!binary) return;
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as Element | null;
+      if (
+        e.defaultPrevented ||
+        e.altKey ||
+        e.ctrlKey ||
+        e.metaKey ||
+        e.repeat ||
+        busy ||
+        pending.current ||
+        drag.current ||
+        target === ref.current ||
+        target?.closest("input,textarea,select,button,a,[role='dialog'],[contenteditable='true']")
+      )
+        return;
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        e.preventDefault();
+        void commit(e.key === "ArrowRight" ? "Include" : "Exclude");
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
   return (
     <div className="swipeDeck" data-depth={Math.min(2, remaining)}>
       <motion.section
@@ -156,6 +207,7 @@ export function SwipeCard({
         aria-keyshortcuts={binary ? "ArrowLeft ArrowRight" : undefined}
         data-binary={binary}
         data-cue={cue}
+        data-drag-dir={dragDir}
         style={{ x, y, rotate: tilt, opacity }}
         initial={reduced ? false : { scale: 0.965 }}
         animate={{ scale: 1 }}

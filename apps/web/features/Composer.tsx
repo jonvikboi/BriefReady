@@ -19,11 +19,13 @@ export const sample =
   "I need a modern clothing e-commerce website like Myntra with online payments. My budget is ₹20,000. I need it quickly. I will provide the product photos. Don't include a mobile application.";
 export default function Composer({
   signed,
+  guest = false,
   start,
   busy,
   example,
 }: {
   signed: boolean;
+  guest?: boolean;
   start: (data: object) => void;
   busy: boolean;
   example: boolean;
@@ -59,9 +61,9 @@ export default function Composer({
             </button>
             <Link
               className="btn border"
-              href={signed ? "/dashboard" : "/login"}
+              href={signed || guest ? "/dashboard" : "/login"}
             >
-              {signed ? "Projects" : "Sign in"}
+              {signed || guest ? "Projects" : "Sign in"}
             </Link>
           </div>
         </div>
@@ -89,7 +91,7 @@ export default function Composer({
                 const data = Object.fromEntries(new FormData(e.currentTarget));
                 start({
                   ...data,
-                  title: data.title || "Untitled project",
+                  title: String(data.title || "").trim() || "Untitled project",
                   text,
                   manual,
                 });
@@ -158,10 +160,12 @@ export default function Composer({
               </details>
               <button disabled={busy || !text.trim()} className="primary wide">
                 {busy
-                  ? "Preparing draft…"
+                  ? manual
+                    ? "Preparing draft…"
+                    : "Generating features…"
                   : manual
                     ? "Create manual draft"
-                    : "Analyse request"}{" "}
+                    : "Generate Features"}{" "}
                 <ArrowRight />
               </button>
               <div className="privacy">

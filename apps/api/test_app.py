@@ -76,7 +76,7 @@ def test_limits():
         Analysis(text="\n".join(f"Need custom function {x}" for x in range(58)))
     )
     assert len(d.cards) >= 58
-    with pytest.raises(Exception, match="ten questions"):
+    with pytest.raises(Exception, match="25 questions"):
         select(d, [c.id for c in d.cards])
     c = TestClient(app)
     for _ in range(20):

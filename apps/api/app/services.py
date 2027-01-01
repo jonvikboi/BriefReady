@@ -117,17 +117,23 @@ def update(p, d):
             deny("Invalid source.")
     for c in d.cards:
         if c not in old.cards:
-            d.answers.pop(c.id, None)
+            prev_c = next((oc for oc in old.cards if oc.id == c.id), None)
+            if not prev_c or prev_c.model_copy(update={"selected": c.selected}) != c:
+                d.answers.pop(c.id, None)
         if c.id in d.answers:
             validate(c, d.answers[c.id])
     prune_answers(d)
     r = p["review"]
+    cards_unchanged = all(
+        nc.model_copy(update={"selected": False}) == oc.model_copy(update={"selected": False})
+        for nc, oc in zip(d.cards, old.cards)
+    ) and len(d.cards) == len(old.cards)
     if (
         r
         and not r["submitted"]
         and not r["stale"]
         and any(d.answers.get(k) != old.answers.get(k) for k in r["ids"])
-        and d.cards == old.cards
+        and cards_unchanged
     ):
         deny("Review in progress. Wait for submission or revoke the link.")
     # The invitation includes a carried estimate from decisions outside the review.
@@ -178,8 +184,8 @@ def update(p, d):
 
 
 def select(d, ids):
-    if not 1 <= len(set(ids)) <= 10:
-        deny("Choose one to ten questions.", 422)
+    if not 1 <= len(set(ids)) <= 25:
+        deny("Choose 1 to 25 questions.", 422)
     d = d.model_copy(deep=True)
     cards = [c for c in d.cards if c.id in ids]
     if len(cards) != len(set(ids)):

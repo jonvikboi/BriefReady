@@ -2,6 +2,149 @@ import { test, expect, Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 const click = (p: Page, name: string) =>
   p.getByRole("button", { name, exact: true }).first().click({ timeout: 9000 });
+
+test("simplified guest journey from message to live dashboard and summary", async ({
+  page: p,
+  browser,
+}) => {
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+  });
+  const c = await context.newPage();
+
+  // 1. Developer pastes message without signing in and generates features
+  await p.goto("/");
+  await p
+    .getByLabel("Client request")
+    .fill(
+      "I need an e-commerce website where customers can browse products, add items to their cart, make payments and track their orders.",
+    );
+  await click(p, "Generate Features");
+
+  await expect(p.locator(".workspaceTop h1")).toHaveText("E-commerce Website");
+  await expect(
+    p.getByRole("heading", { name: "Suggested features" }),
+  ).toBeVisible();
+  await expect(
+    p.getByRole("heading", { name: "Explicitly requested" }),
+  ).toBeVisible();
+  await expect(
+    p.getByRole("heading", { name: "AI recommendations" }),
+  ).toBeVisible();
+
+  // Explicitly requested features are pre-selected; AI recommendations are optional
+  await expect(
+    p.getByRole("checkbox", { name: "Product catalogue" }),
+  ).toBeChecked();
+  await expect(
+    p.getByRole("checkbox", { name: "Shopping cart" }),
+  ).toBeChecked();
+  await expect(
+    p.getByRole("checkbox", { name: "Online payments" }),
+  ).toBeChecked();
+  await expect(
+    p.getByRole("checkbox", { name: "Order tracking" }),
+  ).toBeChecked();
+  await expect(
+    p.getByRole("checkbox", { name: "User authentication" }),
+  ).not.toBeChecked();
+
+  // Accept an AI recommendation, edit a feature description, and add a custom feature
+  await p.getByRole("checkbox", { name: "User authentication" }).check();
+  await p.getByRole("button", { name: "Edit Product catalogue" }).click();
+  await p
+    .getByLabel("Description")
+    .fill("Customers can browse and filter available products.");
+  await click(p, "Save feature");
+  await expect(
+    p.getByText("Customers can browse and filter available products."),
+  ).toBeVisible();
+
+  await click(p, "Add custom feature");
+  await p.getByLabel("Feature name").fill("Wishlist");
+  await p
+    .getByLabel("Description")
+    .fill("Customers can save items for later.");
+  await click(p, "Save feature");
+  await expect(p.getByText("Wishlist")).toBeVisible();
+
+  // 2. One-click Create Shareable Link creates guest DB project, QR, WhatsApp, and Live Dashboard
+  await click(p, "Create Shareable Link");
+  await expect(
+    p.getByRole("heading", { name: "Live developer dashboard" }),
+  ).toBeVisible({ timeout: 10000 });
+  const shareUrl = await p
+    .getByLabel("Private link", { exact: true })
+    .inputValue({ timeout: 5000 });
+  expect(shareUrl).toContain("/review#");
+  await expect(p.locator('svg[title="Review QR code"], svg title')).toBeTruthy();
+  await expect(p.getByRole("link", { name: "WhatsApp" })).toBeVisible();
+
+  // Guest workspace persists across page refresh
+  await p.reload();
+  await expect(
+    p.getByRole("heading", { name: "Live developer dashboard" }),
+  ).toBeVisible({ timeout: 10000 });
+  await expect(p.getByText("Guest workspace").first()).toBeVisible();
+
+  // 3. Client opens link on mobile without signing in, swipes, undoes, and submits
+  await c.goto(shareUrl);
+  await expect(c.locator(".swipeCard")).toBeVisible();
+  await expect(c.getByRole("status").last()).toContainText("1 of 6");
+
+  // Swipe / include first feature, exclude second, undo second, include remaining
+  await click(c, "Include");
+  await expect(c.getByRole("status").last()).toContainText("2 of 6");
+
+  // Live developer dashboard updates automatically without refresh
+  await expect(p.getByText("Client review in progress")).toBeVisible({
+    timeout: 8000,
+  });
+
+  await click(c, "Exclude");
+  await click(c, "Undo");
+  await click(c, "Exclude");
+  for (let i = 0; i < 4; i++) {
+    await click(c, "Include");
+  }
+  await expect(
+    c.getByRole("heading", { name: "Review answers" }),
+  ).toBeVisible();
+  await click(c, "Submit answers");
+  await expect(
+    c.getByRole("heading", { name: "Answers submitted" }),
+  ).toBeVisible();
+
+  // Developer sees final review submitted live and opens Final Project Summary
+  await expect(p.getByText("Final review submitted")).toBeVisible({
+    timeout: 8000,
+  });
+  await click(p, "View Final Project Summary");
+  await expect(p.getByText(/Client review completed/)).toBeVisible();
+  await expect(p.getByText("Start another project")).toBeVisible();
+
+  // Optional registration converts guest workspace without losing data
+  await click(p, "Dashboard");
+  await click(p, "Sign in to save permanently");
+  await click(p, "Create account");
+  await p.getByLabel("Email").fill("guestconv" + Date.now() + "@example.org");
+  await p.getByLabel("Password", { exact: true }).fill("Example123!");
+  await click(p, "Create account");
+  await click(p, "Continue");
+  await expect(p.getByText("Final review submitted")).toBeVisible({
+    timeout: 8000,
+  });
+  await expect(p.getByText("Temporary guest workspace")).toHaveCount(0);
+
+  expect(
+    (await new AxeBuilder({ page: c }).analyze()).violations.map((v) => v.id),
+  ).toEqual([]);
+  expect(
+    (await new AxeBuilder({ page: p }).analyze()).violations.map((v) => v.id),
+  ).toEqual([]);
+  await c.close();
+});
+
 test("Myntra request through joint acknowledgement", async ({
   page: p,
   browser,
@@ -13,7 +156,9 @@ test("Myntra request through joint acknowledgement", async ({
   await p.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await p.goto("/");
   await click(p, "Try an example");
-  await click(p, "Analyse request");
+  await click(p, "Generate Features");
+  await click(p, "More tools").catch(() => undefined);
+  await p.getByRole("button", { name: "Analysis" }).click();
   await p
     .getByRole("button", { name: /^\d+\s*Online payments/ })
     .click({ timeout: 10000 });
@@ -128,7 +273,8 @@ test("Myntra request through joint acknowledgement", async ({
   for (let i = 0; i < (await decisions.count()); i++) {
     const el = decisions.nth(i);
     await el.locator("summary").click();
-    if (i === 0) await el.locator("select").selectOption("Exclude");
+    if (await el.locator("select").count())
+      await el.locator("select").selectOption("Exclude");
     else await el.locator("input").fill("Resolved in call " + i);
     const response = p.waitForResponse((r) => r.url().endsWith("requirements"));
     await el.getByRole("button", { name: "Record answer" }).click();

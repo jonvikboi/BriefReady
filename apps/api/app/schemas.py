@@ -83,6 +83,8 @@ class Card(Base):
     relation: Literal["Prerequisite", "Follow-up", "Alternative", "Incompatible"] = (
         "Follow-up"
     )
+    source_type: Literal["explicit", "recommended", "clarification", "custom"] = "custom"
+    selected: bool = False
 
 
 class Draft(Base):
@@ -267,9 +269,16 @@ class FeatureEstimatePatchRequest(Base):
 class ReviewSessionCreateRequest(Base):
     rev: int = Field(ge=0)
     key: str = Field(min_length=8, max_length=100)
-    card_ids: list[str] = Field(min_length=1, max_length=10)
+    card_ids: list[str] = Field(min_length=1, max_length=25)
     expires_in_days: int | None = Field(default=None, ge=1, le=90)
     expires_in_hours: int | None = Field(default=None, ge=1, le=2160)
+
+
+class InstantShareRequest(Base):
+    key: str = Field(default_factory=uid, min_length=8, max_length=100)
+    draft: Draft
+    card_ids: list[str] = Field(min_length=1, max_length=25)
+    days: int = Field(default=7, ge=1, le=90)
 
 
 class DiscussionCreateRequest(Base):
@@ -397,6 +406,15 @@ class DashboardSummaryOut(Base):
     review_completion_percentage: float
     review_submitted: bool
     review_active: bool
+    total_features: int = 0
+    accepted_count: int = 0
+    rejected_count: int = 0
+    pending_count: int = 0
+    deferred_count: int = 0
+    discuss_count: int = 0
+    last_activity_at: str = ""
+    last_activity_summary: str = ""
+    review_expires_at: int | None = None
     accepted_features: list[dict[str, Any]]
     rejected_features: list[dict[str, Any]]
     pending_discussions: int

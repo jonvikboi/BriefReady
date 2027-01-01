@@ -29,6 +29,8 @@ const blank = (): Card => ({
   options: [],
   days: 0,
   price: null,
+  source_type: "custom",
+  selected: false,
 });
 export function Builder({ p, write, busy }: Props) {
   const { draft: d, review: r } = p;
@@ -173,14 +175,14 @@ export function Builder({ p, write, busy }: Props) {
         </div>
         <p>
           {ids.length} selected · {d.cards.length - ids.length} outside this
-          review. Select up to 10, including prerequisites.
+          review. Select up to 25, including prerequisites.
         </p>
         {d.cards.map((c, n) => (
           <div className="questionRow" key={c.id}>
             <label className="inline">
               <input
                 type="checkbox"
-                disabled={ids.length >= 10 && !ids.includes(c.id)}
+                disabled={ids.length >= 25 && !ids.includes(c.id)}
                 checked={ids.includes(c.id)}
                 onChange={(e) =>
                   pick(
@@ -535,8 +537,8 @@ export function Portal({
       {!p.submitted && (
         <div className="row">
           <small role="status">
-            {active.filter((x) => d.answers[x.id]).length} of {active.length}{" "}
-            answered
+            {c ? active.indexOf(c) + 1 : active.length} of {active.length} ·{" "}
+            {active.filter((x) => d.answers[x.id]).length} answered
           </small>
           <button
             disabled={!p.undo || busy}
@@ -635,6 +637,11 @@ export function Portal({
       ) : (
         <>
           <h2>{p.submitted ? "Answers submitted" : "Review answers"}</h2>
+          {p.submitted && (
+            <p className="badge Confirmed">
+              Selections saved and shared with the developer.
+            </p>
+          )}
           {active
             .slice()
             .sort((a, b) =>
@@ -643,7 +650,13 @@ export function Portal({
             .map((x) => (
               <div key={x.id} className="questionRow">
                 <p>{x.question}</p>
-                <strong>{d.answers[x.id]}</strong>
+                <strong>
+                  {d.answers[x.id] === "Include"
+                    ? "Include"
+                    : d.answers[x.id] === "Exclude"
+                      ? "Exclude"
+                      : d.answers[x.id]}
+                </strong>
                 {!p.submitted && (
                   <button onClick={() => edit(x.id)}>Edit</button>
                 )}

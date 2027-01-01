@@ -1,5 +1,6 @@
+import Link from "next/link";
 import { useState } from "react";
-import { Download, Printer, CheckCircle2 } from "lucide-react";
+import { Download, Printer, CheckCircle2, Share2, Plus, RefreshCw } from "lucide-react";
 import { Props, Project, checklist, questions, date, money } from "../lib/api";
 import { QRCodeSVG } from "qrcode.react";
 import { CopyButton } from "../components/Common";
@@ -193,9 +194,33 @@ export function Versions({ p, write, busy, client }: Participant) {
     </>
   );
 }
-export function Document({ p, write, busy }: Props) {
+export function Document({
+  p,
+  write,
+  busy,
+  signed = false,
+  onOpenTab,
+}: Props & { signed?: boolean; onOpenTab?: (tab: string) => void }) {
   const d = p.draft,
     list = checklist(d, p.status === "Confirmed"),
+    excludedItems = [
+      ...d.items
+        .filter((i) => i.classification === "Excluded")
+        .map((i) => `- ${i.title}`),
+      ...d.cards
+        .filter(
+          (c) =>
+            d.answers[c.id] === "Exclude" &&
+            !d.items.some((i) => i.id === c.item && i.classification === "Excluded"),
+        )
+        .map((c) => `- ${c.question}`),
+    ],
+    answeredCards = d.cards.filter((c) => d.answers[c.id]),
+    submittedAt = p.review?.submitted
+      ? [...p.history].reverse().find((h) => h.action === "submit")?.date ||
+        p.updated
+      : "",
+    timelineSummary = p.dashboard?.timeline,
     heading =
       p.status && p.status !== "Draft"
         ? "Version " + p.versions.at(-1)?.number + " · " + p.status
@@ -203,29 +228,98 @@ export function Document({ p, write, busy }: Props) {
     body = [
       "# " + d.title,
       heading,
-      "## Checklist",
-      list,
+      ...(submittedAt ? ["Review completed: " + date(submittedAt)] : []),
+      "## Approved features",
+      list || "None recorded",
+      "## Excluded features",
+      excludedItems.join("\n") || "None recorded",
+      "## Client decisions",
+      answeredCards
+        .map((c) => `- ${c.question}: ${d.answers[c.id]}`)
+        .join("\n") || "None recorded",
       "## Terms",
       terms(p.rows),
       ...p.state.conflicts.map((x) => "Conflict · " + x),
-      "## Open decisions",
+      "## Pending clarifications",
       questions(p, 500) || "None recorded",
     ].join("\n\n");
+  const canNativeShare =
+    typeof navigator !== "undefined" && typeof navigator.share === "function";
   return (
     <div className="split brief">
       <article className="paper">
         <small>{heading}</small>
         <h1>{d.title}</h1>
-        <h2>Checklist</h2>
+        {submittedAt && (
+          <p className="badge Confirmed">
+            <CheckCircle2 /> Client review completed · {date(submittedAt)}
+          </p>
+        )}
+        <p>
+          <small>
+            Feature selections reflect client preferences and require separate
+            two-party confirmation to become an agreed scope version.
+          </small>
+        </p>
+        <h2>Approved features &amp; checklist</h2>
         <div className="text">{list || "No confirmed deliverables yet."}</div>
-        <h2>Terms</h2>
+        {excludedItems.length > 0 && (
+          <>
+            <h2>Excluded features</h2>
+            <div className="text">{excludedItems.join("\n")}</div>
+          </>
+        )}
+        {answeredCards.length > 0 && (
+          <>
+            <h2>Client decisions</h2>
+            {answeredCards.map((c) => (
+              <div className="questionRow row" key={c.id}>
+                <span>{c.question}</span>
+                <strong>{d.answers[c.id]}</strong>
+              </div>
+            ))}
+          </>
+        )}
+        <h2>Terms &amp; timeline</h2>
         <div className="text">{terms(p.rows)}</div>
+        {timelineSummary && timelineSummary.total_person_days > 0 && (
+          <p>
+            <small>
+              Estimated effort: {timelineSummary.total_person_days} person-days
+              ({timelineSummary.estimated_elapsed_days} elapsed days)
+            </small>
+          </p>
+        )}
         <Budget p={p} />
-        <h2>Open decisions</h2>
+        <h2>Pending clarifications</h2>
         <div className="text">{questions(p, 500) || "None recorded"}</div>
       </article>
       <aside>
-        <CopyButton label="Copy brief" value={body} />
+        <CopyButton label="Copy summary" value={body} />
+        {canNativeShare ? (
+          <button
+            type="button"
+            onClick={() =>
+              void navigator.share({
+                title: `${d.title} · Project summary`,
+                text: body,
+              })
+            }
+          >
+            <Share2 />
+            Share summary
+          </button>
+        ) : (
+          <a
+            className="btn"
+            target="_blank"
+            rel="noopener noreferrer"
+            href={"https://wa.me/?text=" + encodeURIComponent(body.slice(0, 1800))}
+          >
+            <Share2 />
+            Share summary
+          </a>
+        )}
         <CopyButton label="Copy checklist" value={list} />
         <CopyButton label="Copy questions" value={questions(p)} />
         <a
@@ -240,6 +334,25 @@ export function Document({ p, write, busy }: Props) {
           <Printer />
           Print / PDF
         </button>
+        {p.id && p.role !== "viewer" && onOpenTab && (
+          <button
+            type="button"
+            onClick={() =>
+              onOpenTab(
+                p.versions.some((v) => v.status === "Confirmed")
+                  ? "versions"
+                  : "features",
+              )
+            }
+          >
+            <RefreshCw />
+            Request changes
+          </button>
+        )}
+        <Link className="btn" href={signed ? "/projects/new" : "/"}>
+          <Plus />
+          Start another project
+        </Link>
         {p.id && p.role !== "viewer" && (
           <>
             <p>

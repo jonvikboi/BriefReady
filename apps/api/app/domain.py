@@ -14,12 +14,276 @@ def subject(s):
     return re.sub(r"\bapplication\b", "app", s.lower()).strip(" .?")
 
 
+_TITLE_PATTERNS = [
+    (r"\bclothing\s+e-?commerce\s+(?:web)?site\b", "Clothing E-commerce Website"),
+    (r"\be-?commerce\s+(?:web)?site\b", "E-commerce Website"),
+    (r"\b(?:online\s+)?clothing\s+(?:store|shop)\b", "Clothing Store"),
+    (r"\bonline\s+(?:store|shop)\b", "Online Store"),
+    (r"\bbooking\s+system\b", "Booking System"),
+    (r"\brestaurant\s+(?:web)?site\b", "Restaurant Website"),
+    (r"\bportfolio\s+(?:web)?site\b", "Portfolio Website"),
+    (r"\bsaas\s+(?:product|platform|app|dashboard)\b", "SaaS Platform"),
+    (r"\blanding\s+page\b", "Landing Page"),
+    (r"\bmobile\s+app(?:lication)?\b", "Mobile App"),
+    (r"\bweb\s*app(?:lication)?\b", "Web Application"),
+]
+
+
+def derive_project_title(text: str) -> str:
+    clean = re.sub(r"\s+", " ", text).strip()
+    if not clean:
+        return "Untitled project"
+    for pat, label in _TITLE_PATTERNS:
+        if re.search(pat, clean, re.I):
+            return label
+    # Strip common conversational lead-ins to extract a crisp provisional name
+    trimmed = re.sub(
+        r"^(?:hi|hello|hey)[,!.\s]+", "", clean, flags=re.I
+    )
+    trimmed = re.sub(
+        r"^(?:i|we)\s+(?:would\s+like|want|need|'d\s+like)\s+(?:you\s+)?(?:to\s+)?(?:build|create|develop|design|make)?\s*(?:a|an|the)?\s*",
+        "",
+        trimmed,
+        flags=re.I,
+    )
+    trimmed = re.sub(
+        r"^(?:please\s+)?(?:build|create|develop|design|make|looking\s+for)\s+(?:a|an|the)?\s*",
+        "",
+        trimmed,
+        flags=re.I,
+    )
+    head = re.split(r"[.!?\n,;]|\b(?:where|with|that|which|for|so)\b", trimmed, maxsplit=1, flags=re.I)[0].strip()
+    words = [w for w in re.findall(r"[A-Za-z0-9'-]+", head) if w]
+    if not words:
+        return "Client Project"
+    phrase = " ".join(words[:5])
+    if len(phrase) > 60:
+        phrase = phrase[:60].rsplit(" ", 1)[0]
+    return phrase[0].upper() + phrase[1:]
+
+
+_FEATURE_SPECS = [
+    (
+        r"\b(browse products|product catalog(?:ue)?|view products|list products|product listing|clothing e-?commerce|e-?commerce (?:web)?site|online (?:store|shop))\b",
+        "Product catalogue",
+        "Customers can browse available products.",
+        "Storefront",
+    ),
+    (
+        r"\b(shopping cart|add items to (?:their )?cart|cart|basket)\b",
+        "Shopping cart",
+        "Customers can add and remove products.",
+        "Checkout",
+    ),
+    (
+        r"\b((?:online |make |accept )?payments?|checkout|stripe|razorpay|upi)\b",
+        "Online payments",
+        "Customers can complete payments online.",
+        "Checkout",
+    ),
+    (
+        r"\b(order tracking|track(?:ing)? (?:their )?orders?|delivery status|shipment tracking)\b",
+        "Order tracking",
+        "Customers can track their purchases.",
+        "Delivery",
+    ),
+    (
+        r"\b(user auth(?:entication)?|login|sign ?up|user accounts?|personal accounts?|register|create (?:personal )?accounts?)\b",
+        "User authentication",
+        "Customers can create personal accounts.",
+        "Accounts",
+    ),
+    (
+        r"\b(admin(?: dashboard| panel)?|manage products|manage orders|inventory management)\b",
+        "Admin dashboard",
+        "Administrators can manage products and orders.",
+        "Administration",
+    ),
+    (
+        r"\b(booking system|book appointments?|appointment scheduling|reservations?)\b",
+        "Appointment booking",
+        "Customers can select services and book available time slots.",
+        "Booking",
+    ),
+    (
+        r"\b(search|filters?|filtering|sorting)\b",
+        "Search and filters",
+        "Users can search and filter items quickly.",
+        "Discovery",
+    ),
+    (
+        r"\b(chat ?bot|live chat|support chat)\b",
+        "Live chat support",
+        "Visitors can get instant answers and support.",
+        "Support",
+    ),
+    (
+        r"\b(landing page)\b",
+        "Landing page",
+        "Focused landing page introducing the offering with clear calls to action.",
+        "Marketing",
+    ),
+    (
+        r"\b(logo)\b",
+        "Brand logo",
+        "Custom visual logo and brand identity assets.",
+        "Design",
+    ),
+    (
+        r"\b(mobile app(?:lication)?|ios app|android app)\b",
+        "Mobile application",
+        "Dedicated mobile app experience for iOS and Android.",
+        "Mobile",
+    ),
+    (
+        r"\b(notifications?|email alerts?|sms alerts?|reminders?)\b",
+        "Automated notifications",
+        "Send timely email or SMS updates on key events.",
+        "Messaging",
+    ),
+    (
+        r"\b(analytics|reports?|reporting)\b",
+        "Analytics & reporting",
+        "Track key activity, usage, and performance metrics.",
+        "Insights",
+    ),
+    (
+        r"\b(portfolio)\b",
+        "Project portfolio",
+        "Showcase featured projects with descriptions and visuals.",
+        "Showcase",
+    ),
+]
+
+
+def _is_pattern_excluded(text: str, pattern: str, items: list[Item], title: str) -> bool:
+    norm_title = subject(title)
+    for item in items:
+        if item.classification == "Excluded":
+            it_norm = subject(item.title)
+            if it_norm == norm_title or it_norm in norm_title or norm_title in it_norm:
+                return True
+            if re.search(pattern, item.title, re.I):
+                return True
+    has_positive = False
+    has_negative = False
+    for m in re.finditer(r"[^!?\n.]+(?:[.](?=\s|$)|[!?])?", text):
+        clause = m[0].strip()
+        if not clause or not re.search(pattern, clause, re.I):
+            continue
+        if re.search(r"\b(no|without|exclude|avoid|never|not|don['’]t|won['’]t|isn['’]t)\b", clause, re.I):
+            has_negative = True
+        else:
+            has_positive = True
+    return has_negative and not has_positive
+
+
+def generate_feature_cards(text: str, items: list[Item]) -> list[Card]:
+    cards: list[Card] = []
+    seen: set[str] = set()
+
+    def add_feature(title: str, reason: str, group: str, source_type: str, selected: bool):
+        key = subject(title)
+        if key in seen:
+            return
+        seen.add(key)
+        linked = next(
+            (
+                i.id
+                for i in items
+                if i.classification == "Confirmed"
+                and (subject(i.title) == key or key in subject(i.title) or subject(i.title) in key)
+            ),
+            "",
+        )
+        cards.append(
+            Card(
+                question=title,
+                reason=reason,
+                group=group,
+                kind="binary",
+                item=linked,
+                source_type=source_type,
+                selected=selected,
+            )
+        )
+
+    for pattern, title, desc, category in _FEATURE_SPECS:
+        if re.search(pattern, text, re.I) and not _is_pattern_excluded(text, pattern, items, title):
+            add_feature(title, desc, category, "explicit", True)
+
+    is_generic_site = bool(re.search(r"\b(website|site|web app|platform|portal)\b", text, re.I))
+    if not cards and is_generic_site and not _is_pattern_excluded(
+        text, r"\b(website|site|web app|platform|portal)\b", items, "Responsive website"
+    ):
+        add_feature(
+            "Responsive website",
+            "Core responsive website tailored for desktop and mobile browsers.",
+            "Core",
+            "explicit",
+            True,
+        )
+
+    is_ecom = bool(
+        re.search(
+            r"\b(e-?commerce|shop|store|cart|catalog(?:ue)?|myntra|products?|checkout)\b",
+            text,
+            re.I,
+        )
+    )
+    is_booking = bool(re.search(r"\b(booking|appointment|clinic|salon|restaurant|reservation)\b", text, re.I))
+    is_saas = bool(re.search(r"\b(saas|dashboard|portal|workspace)\b", text, re.I))
+
+    recommendations: list[tuple[str, str, str, str]] = []
+    if is_ecom:
+        recommendations = [
+            (r"\b(shopping cart|cart|basket)\b", "Shopping cart", "Customers can add and remove products.", "Checkout"),
+            (r"\b(online payments?|payments?|checkout)\b", "Online payments", "Customers can complete payments online.", "Checkout"),
+            (r"\b(order tracking|track)\b", "Order tracking", "Customers can track their purchases.", "Delivery"),
+            (r"\b(user auth|login|accounts?|register)\b", "User authentication", "Customers can create personal accounts.", "Accounts"),
+            (r"\b(admin|dashboard|manage products|manage orders)\b", "Admin dashboard", "Administrators can manage products and orders.", "Administration"),
+        ]
+    elif is_booking:
+        recommendations = [
+            (r"\b(notifications?|reminders?)\b", "Automated reminders", "Send booking confirmations and reminders automatically.", "Messaging"),
+            (r"\b(online payments?|payments?)\b", "Online payments", "Collect deposits or full payments at booking.", "Checkout"),
+            (r"\b(admin|dashboard|schedule)\b", "Admin dashboard", "Staff can view, reschedule, and manage bookings.", "Administration"),
+            (r"\b(user auth|login|accounts?)\b", "User authentication", "Clients can view and manage their bookings.", "Accounts"),
+        ]
+    elif is_saas:
+        recommendations = [
+            (r"\b(user auth|login|accounts?)\b", "User authentication", "Users can sign up, sign in, and manage their accounts.", "Accounts"),
+            (r"\b(admin|role|permissions?)\b", "Role-based access", "Control permissions for admins, editors, and viewers.", "Administration"),
+            (r"\b(analytics|reports?)\b", "Analytics & reporting", "Track key usage metrics and activity in one place.", "Insights"),
+        ]
+    elif is_generic_site or len(re.findall(r"[A-Za-z]{3,}", text)) >= 4 and not re.match(r"^Need custom function \d+$", text.strip()):
+        recommendations = [
+            (r"\b(user auth|login|accounts?)\b", "User authentication", "Customers can create personal accounts.", "Accounts"),
+            (r"\b(admin|dashboard|cms)\b", "Admin dashboard", "Administrators can manage content and updates.", "Administration"),
+            (r"\b(contact|inquiry|form|lead)\b", "Contact & inquiry form", "Visitors can send inquiries directly from the site.", "Marketing"),
+        ]
+
+    for pattern, title, desc, category in recommendations:
+        if subject(title) in seen:
+            continue
+        if _is_pattern_excluded(text, pattern, items, title):
+            continue
+        add_feature(title, desc, category, "recommended", False)
+
+    return cards
+
+
 def analyse(a):
     s = a.text
     src = Source(text=s, date=now())
+    resolved_title = (
+        a.title.strip()
+        if a.title and a.title.strip() and a.title.strip() != "Untitled project"
+        else ("Untitled project" if a.manual else derive_project_title(s))
+    )
     d = Draft(
         sources=[src],
-        title=a.title,
+        title=resolved_title[:200],
         client=a.client,
         mode="Manual" if a.manual else "Limited analysis",
     )
@@ -137,6 +401,8 @@ def analyse(a):
             "Confirmed" if d.budget != None else "Unclear",
             "Budget",
         )
+    for feature_card in generate_feature_cards(s, d.items):
+        d.cards.append(feature_card)
     for pat, q, r, weights in sorted(
         library,
         key=lambda e: -sum(x * y for x, y in zip(e[3], [0.3, 0.25, 0.2, 0.15, 0.1])),
@@ -154,7 +420,15 @@ def analyse(a):
             )
             if "shop live" in q and not re.search("shop|commerce", s, re.I):
                 q = q.replace("shop", "project")
-            d.cards.append(Card(question=q, reason=r, item=hit.id if hit else ""))
+            d.cards.append(
+                Card(
+                    question=q,
+                    reason=r,
+                    item=hit.id if hit else "",
+                    source_type="clarification",
+                    selected=False,
+                )
+            )
     for i in d.items:
         if i.classification == "Unclear" and not any(c.item == i.id for c in d.cards):
             d.cards.append(
@@ -162,6 +436,8 @@ def analyse(a):
                     item=i.id,
                     question=f"What do you mean by “{i.title}”?",
                     reason="The request needs clarification.",
+                    source_type="clarification",
+                    selected=False,
                 )
             )
     return d
