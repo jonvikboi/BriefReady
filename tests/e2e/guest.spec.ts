@@ -31,7 +31,7 @@ test("Save project starts a guest session with workspace navigation", async ({
   await page.getByRole("button", { name: "Analysis", exact: true }).first().click();
   await page.getByRole("button", { name: "Save project", exact: true }).first().click();
   await expect(page).toHaveURL(/\/projects\/[^/]+\/analysis$/);
-  await expect(page.getByText(/Guest workspace/)).toBeVisible();
+  await expect(page.getByText(/Guest workspace/).first()).toBeVisible();
   for (const name of [
     "Features",
     "Dashboard",
