@@ -143,6 +143,13 @@ export default function Workspace() {
       }
       const u = await api<UserState>("/me");
       if (cancelled) return;
+      const dashboard = [
+        "projects",
+        "reviews",
+        "discussions",
+        "settings",
+        "dashboard",
+      ].includes(path);
       setUser(u);
       if (path === "projects" && pid && pid !== "new") {
         const loaded = await api<Project>("/projects/" + pid);
@@ -153,13 +160,7 @@ export default function Workspace() {
         go(initialTab);
         if (ADVANCED_TABS.has(initialTab)) setShowAdvanced(true);
       } else if (
-        [
-          "projects",
-          "reviews",
-          "discussions",
-          "settings",
-          "dashboard",
-        ].includes(path) &&
+        dashboard &&
         !pid &&
         (u.email || (u.guest && path !== "settings"))
       ) {
@@ -575,7 +576,7 @@ export default function Workspace() {
 
   return (
     <>
-      {error && (
+      {error && (p || !["home", "new"].includes(page)) && (
         <div className="toast error" role="alert">
           <CloudOff /> {error}{" "}
           {canRetry && <button onClick={() => retry.current?.()}>Retry</button>}
@@ -659,7 +660,8 @@ export default function Workspace() {
                 {viewer ? (
                   <small>View only</small>
                 ) : id ? (
-                  activeTab !== "features" && (
+                  activeTab !== "features" &&
+                  activeTab !== "dashboard" && (
                     <button
                       className="primary"
                       onClick={() => jump(p.review ? "dashboard" : "review")}
@@ -670,16 +672,12 @@ export default function Workspace() {
                   )
                 ) : activeTab === "analysis" ? (
                   <button
-                    className="primary"
+                    className={user.email ? "primary" : "border"}
                     disabled={busy}
-                    onClick={() =>
-                      user.email
-                        ? write("save", { draft: p.draft })
-                        : sign(true)
-                    }
+                    onClick={() => write("save", { draft: p.draft })}
                   >
                     <Save />
-                    {user.email ? "Save project" : "Sign in to save or share"}
+                    Save project
                   </button>
                 ) : !user.email ? (
                   <button
@@ -738,6 +736,24 @@ export default function Workspace() {
             </div>
           </div>
           <main className="work" data-panel={activeTab}>
+            {(!user.email || user.email.endsWith("@guest.invalid")) &&
+              activeTab !== "features" &&
+              activeTab !== "dashboard" && (
+                <small style={{ gridColumn: "1 / -1" }}>
+                  {p.guest || user.email.endsWith("@guest.invalid")
+                    ? "Guest workspace · Access lasts up to 7 days in this browser. "
+                    : "Save or review without an account. Guest access lasts 7 days in this browser. "}
+                  {!user.email && (
+                    <button
+                      className="link"
+                      onClick={() => sign(true)}
+                      disabled={busy}
+                    >
+                      Sign in to use an existing account
+                    </button>
+                  )}
+                </small>
+              )}
             {id && activeTab === "team" ? (
               <Team p={p} />
             ) : id && activeTab === "planner" ? (
@@ -798,6 +814,7 @@ export default function Workspace() {
             typeof window !== "undefined" && location.search.includes("example")
           }
           busy={busy}
+          error={error}
           start={(body) =>
             run(async () => {
               const isManual = Boolean((body as { manual?: boolean }).manual);

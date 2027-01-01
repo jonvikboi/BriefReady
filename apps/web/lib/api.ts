@@ -169,10 +169,13 @@ export async function api<T>(
     .json()
     .catch(() => ({ message: "Service unavailable. Try again." }));
   if (!res.ok)
-    throw Object.assign(new Error(json.message), {
-      status: res.status,
-      current: json.current,
-    });
+    throw Object.assign(
+      new Error(json?.message || `Request failed (HTTP ${res.status}).`),
+      {
+        status: res.status,
+        current: json?.current,
+      },
+    );
   return json;
 }
 export const money = (d: Draft, n: number | null) =>

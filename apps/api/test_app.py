@@ -148,3 +148,24 @@ def test_provider_outage(monkeypatch):
     monkeypatch.setattr(provider, "extract", malformed)
     d = TestClient(app).post("/api/v1/analyze", json={"text": "Build a website"}).json()
     assert d["mode"] == "Limited analysis" and d["warnings"]
+
+
+def test_guest_workspace_isolation():
+    first, second = TestClient(app), TestClient(app)
+    def guest(c):
+        return c.post("/api/v1/auth/guest", json={}).json()["email"]
+
+    identity = guest(first)
+    assert identity == guest(first) != guest(second)
+    assert first.post("/api/v1/auth/register", json={
+        "email":identity, "password":"password9"
+    }).status_code == 403
+    result = first.post("/api/v1/projects", json={
+        "key":"guest-create", "rev":0, "draft":Draft().model_dump()
+    })
+    path = "/api/v1/projects/" + result.json()["id"]
+    assert first.get(path).status_code == 200
+    assert second.get(path).status_code == 403
+    assert second.get("/api/v1/projects").json() == []
+    assert first.post("/api/v1/auth/logout", json={"email":identity}).is_success
+    assert first.get(path).status_code == 401

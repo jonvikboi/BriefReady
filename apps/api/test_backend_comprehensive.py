@@ -1282,3 +1282,19 @@ def test_security_controls_rate_limiting_origin_and_incompatible_conflict_blocki
     assert throttled.status_code == 429
     assert throttled.headers.get("retry-after") == "60"
 
+
+
+@pytest.mark.parametrize("op,status,code,expected", [
+    ("register", 429, "over_email_send_rate_limit", "Too many attempts"),
+    ("register", 200, None, "another tab"),
+    ("login", 400, "email_not_confirmed", "Confirm your email"),
+    ("register", 422, "weak_password", "stronger password"),
+])
+def test_auth_guidance(monkeypatch, op, status, code, expected):
+    import httpx
+    monkeypatch.setenv("SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setenv("SUPABASE_SERVER_SECRET", "test")
+    monkeypatch.setattr(httpx, "post", lambda *a, **kw: httpx.Response(status, json={"error_code": code}))
+    response = TestClient(app).post(f"{ROOT}/auth/{op}", json={"email":"test@example.org", "password":"testpass123"})
+    assert expected in response.json()["message"]
+    assert "br" not in response.cookies

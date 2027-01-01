@@ -129,7 +129,7 @@ export function Account({
 export function Dashboard({
   list,
   email,
-  guest = false,
+  guest: guestProp = false,
   page,
   onOpenSignIn,
 }: {
@@ -139,6 +139,7 @@ export function Dashboard({
   page: string;
   onOpenSignIn?: () => void;
 }) {
+  const guest = guestProp || email.endsWith("@guest.invalid");
   const router = useRouter();
   const [query, search] = useState(""),
     [filter, show] = useState("Active"),
@@ -206,10 +207,17 @@ export function Dashboard({
           <Settings />
           Settings
         </Link>
-        <small>{email || (guest ? "Guest workspace" : "")}</small>
+        <small>{guest ? "Guest workspace" : email}</small>
         {email ? (
           <button
             onClick={async () => {
+              if (
+                guest &&
+                !confirm(
+                  "Signing out ends access to your guest projects. Continue?",
+                )
+              )
+                return;
               await api("/auth/logout", { email });
               router.replace("/");
             }}
@@ -218,7 +226,12 @@ export function Dashboard({
             Sign out
           </button>
         ) : (
-          <button type="button" onClick={() => (onOpenSignIn ? onOpenSignIn() : router.push("/login"))}>
+          <button
+            type="button"
+            onClick={() =>
+              onOpenSignIn ? onOpenSignIn() : router.push("/login")
+            }
+          >
             Sign in to save
           </button>
         )}
@@ -231,11 +244,17 @@ export function Dashboard({
               <h2>
                 <Settings aria-hidden /> Account
               </h2>
-              <p>Signed in as {email}</p>
+              <p>
+                {guest
+                  ? "Guest access is limited to this browser for up to 7 days."
+                  : "Signed in as " + email}
+              </p>
               <Profile />
-              <Link className="btn border" href="/reset">
-                Reset password
-              </Link>
+              {!guest && (
+                <Link className="btn border" href="/reset">
+                  Reset password
+                </Link>
+              )}
               <p>
                 Projects remain saved until you delete them. Anyone with a valid
                 review link can respond and acknowledge a version. Revoke links

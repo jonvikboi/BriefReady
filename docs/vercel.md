@@ -1,5 +1,15 @@
 # Deploy BriefReady on Vercel
 
+## Private judging before public launch
+
+1. Start with the clean manual upload below. Run the login and link commands only. Choose a new project with no Git auto-deployments and keep the repository root as the service root.
+2. Before deploying, open the project in Vercel → Settings → [Deployment Protection](https://vercel.com/docs/deployment-protection). Enable Vercel Authentication for **All Deployments** and save. Leave protection exceptions empty. If unavailable, stop and verify your team settings before deploying.
+3. In Environment Variables select **Preview**. Configure DATABASE_URL, SUPABASE_URL, SUPABASE_SERVER_SECRET and GROQ_API_KEY using the instructions below. Optional realtime settings are listed below too. Keep Vercel system variables enabled. Never upload local environment files. Use synthetic data. Guest access expires after seven days or sign-out, but saved rows are retained.
+4. Run the deploy command without the production flag. Check the protected deployment as its owner. Confirm that /health reports PostgreSQL storage and configured analysis. Verify that a fresh private browser cannot open the plain deployment URL or /api/v1/me without Vercel authorization.
+5. Open Deployments → the preview → Share → Anyone with the link. Copy the [shareable link](https://vercel.com/docs/deployment-protection/methods-to-bypass-deployment-protection/sharable-links) and test in another fresh browser. Anyone holding this link can enter, including anyone it gets forwarded to. Share directly with judges and revoke after testing. For identity-restricted access, use named invitations and expect authentication.
+6. Judges can choose Try an example → Analyse request → Review as guest → select questions → Create private link. Save project also starts a guest workspace automatically. For a second browser, first open the Vercel shareable link, then the BriefReady client link on the same host in that browser. Each browser profile shares one workspace. Use separate profiles for independent tests.
+7. Keep protection enabled until public release is approved. Configure Production variables separately. A preview test does not validate production credentials.
+
 ## Automatic deployments from GitHub
 
 Import `jonvikboi/BriefReady` as **one** Vercel project when ready to deploy. Import can start a build immediately. For a new project, wait until the production branch contains the root [vercel.json](../vercel.json). The feature branch can be tested as a preview in a connected project before merge. A push made before connection may need a new deployment from that commit.
@@ -45,7 +55,7 @@ Run `python scripts/prepare_vercel.py` and extract the new `BriefReady-Vercel.zi
 
 ## Verify either deployment
 
-Treat the first deployment as potentially public. Use sample briefs. Open the returned URL with `/swipe` appended and try a card on a phone and a laptop. Then open the homepage and analyze a sample request. Guest work disappears on refresh.
+Use sample briefs. Open the returned URL with `/swipe` appended and try a card on a phone and a laptop. Then open the homepage and analyze a sample request. Unsaved drafts disappear on refresh. Saved guest projects persist in the same browser during the session.
 
 Check `/health` for JSON with `"auth":"guest"`. Sign-in, saving, and client reviews are disabled until all three server settings below are present. The interface may still offer those actions.
 

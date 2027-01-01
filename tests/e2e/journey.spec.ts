@@ -189,7 +189,7 @@ test("Myntra request through joint acknowledgement", async ({
   await click(p, "Edit details");
   await p.getByLabel("Title", { exact: true }).fill("Clothing shop");
   await click(p, "Save details");
-  await click(p, "Sign in to save or share");
+  await click(p, "Sign in to use an existing account");
   await click(p, "Create account");
   await p.getByLabel("Email").fill("qa" + Date.now() + "@example.org");
   await p.getByLabel("Password", { exact: true }).fill("Example123!");

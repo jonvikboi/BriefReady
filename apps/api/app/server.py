@@ -38,6 +38,7 @@ from .storage import (
     digest,
     get_guest_expiry_for_owner,
     get_project_role,
+    issue_session,
     list_accessible_project_ids,
     load,
     remote,
@@ -175,6 +176,23 @@ AUTH_ALIASES = {
     "password-reset-request": "recover",
     "password-reset": "reset",
 }
+
+
+@api.post("/auth/guest")
+def guest_workspace(req: Request, response: Response):
+    """Keep the existing workspace on retry, never replace a signed-in session."""
+    with transaction() as db:
+        try:
+            return {"email": user(db, req)}
+        except HTTPException as exc:
+            if exc.status_code != 401:
+                raise
+        email = digest(secret())[:32] + "@guest.invalid"
+        lifetime = 7 * 86400
+        token = issue_session(db, email, lifetime)
+    response.set_cookie("br", token, max_age=lifetime, httponly=True,
+                        samesite="lax", secure=origins[0].startswith("https"))
+    return {"email": email}
 
 
 @api.post("/auth/{op}")
